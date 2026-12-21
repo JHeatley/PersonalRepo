@@ -122,8 +122,11 @@ namespace PokemonTCG.Presentation
                         }
                         catch (Exception e)
                         {
-                            Interlocked.Increment(ref failed);
-                            lastError = item.Key + ": " + (e.InnerException ?? e).Message;
+                            int n = Interlocked.Increment(ref failed);
+                            var why = e is AggregateException && e.InnerException != null ? e.InnerException : e;
+                            lastError = item.Key + ": " + why.Message;
+                            // v177.2: the whole reason in the Console (the first 20 failures), with the address that failed.
+                            if (n <= 20) Debug.LogWarning("[PokemonTCG] Japanese image " + item.Key + " failed (" + item.Url + "): " + why);
                         }
                         Interlocked.Increment(ref done);
                     }
