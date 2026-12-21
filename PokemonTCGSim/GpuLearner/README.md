@@ -52,6 +52,10 @@ the same there. Without it, training still works: it learns on the CPU.
    "learning on the GPU (cuda:0 ...)" and the learner's window prints a line for each round.
    The command-line trainer takes `--gpu 127.0.0.1:5577`.
 
+**Don't click inside the learner's window** with an older `learner.py`: Windows starts selecting text ("Select" in the
+window's title) and the learner freezes at its next line until you press Esc, so the trainer waits 3 minutes and says
+"GPU learner: Unable to read data from the transport connection...". This `learner.py` turns that off for its window.
+
 If the learner isn't running or stops, the sim learns that round on the CPU, says why, and tries the GPU again a
 few rounds later; nothing is lost. Stop the learner with Ctrl+C when you're done.
 
