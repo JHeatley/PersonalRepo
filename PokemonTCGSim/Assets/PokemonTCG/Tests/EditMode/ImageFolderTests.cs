@@ -67,6 +67,7 @@ namespace PokemonTCG.Tests
             Assert.AreEqual("DLR-84", CardVisuals.KeyFor("DLR_EN_084", new[] { "Delta Reign" }));
             Assert.IsTrue(ImageConverter.IsConvertible(".avif") && ImageConverter.IsConvertible(".WEBP"));
             Assert.IsFalse(ImageConverter.IsConvertible(".png"));
+            Assert.IsTrue(ImageConverter.IsConvertible(".gif"), "v177.2: the official Japanese site's older cards");
             // v154: the Japanese sets by code or by name.
             Assert.AreEqual("M6-62", CardVisuals.KeyFor("62", new[] { "M6" }));
             Assert.AreEqual("M6-62", CardVisuals.KeyFor("062", new[] { "Storm Emeralda" }));
@@ -76,6 +77,9 @@ namespace PokemonTCG.Tests
             Assert.AreEqual(".webp", ImageConverter.RealFormat(new byte[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F', 1, 2, 3, 4, (byte)'W', (byte)'E', (byte)'B', (byte)'P' }));
             Assert.IsNull(ImageConverter.RealFormat(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0, 16, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0, 1 }), "a real JPG");
             Assert.IsNull(ImageConverter.RealFormat(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G' }), "too short to tell");
+            var gif = new byte[] { (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a', 1, 0, 1, 0, 0, 0 };
+            Assert.AreEqual(".gif", ImageConverter.RealFormat(gif));
+            Assert.AreEqual(".gif", JapaneseImages.Extension(gif));
             // v49: Crown Zenith's Galarian Gallery numbers, with or without a leading zero.
             Assert.AreEqual("CRZ-GG1", CardVisuals.KeyFor("GG01", new[] { "Crown Zenith" }));
             Assert.AreEqual("CRZ-GG13", CardVisuals.KeyFor("GG13 Diancie", new[] { "CRZ" }));
@@ -225,6 +229,11 @@ namespace PokemonTCG.Tests
             // v174: the Japanese card ID (050856 is #1), wherever the file is.
             Assert.AreEqual("ASK-1", CardVisuals.KeyFor("050856_P_MADATSUBOMI", new string[0]));
             Assert.AreEqual("ASK-16", CardVisuals.KeyFor("050871_P_KAMEKKUSU", new[] { "Base Set" }));
+            // v177.1: from #47 on the IDs start 0509 (050902 is Falinks, #47).
+            Assert.AreEqual("ASK-47", CardVisuals.KeyFor("050902_P_TAIRETSU", new[] { "M7" }));
+            Assert.AreEqual("ASK-54", CardVisuals.KeyFor("050909_P_MKIRAFURORUIEKKUSU", new[] { "M7" }));
+            Assert.AreEqual("ASK-58", CardVisuals.KeyFor("050913_P_SHIXYUBARUGO", new[] { "M7" }));
+            Assert.AreEqual("ASK-73", CardVisuals.KeyFor("050928_P_REJIGIGASU", new[] { "M7" }));
             Assert.AreEqual("ASK-74", CardVisuals.KeyFor("050929_T_KIZUNANOTASUKI", new string[0]));
             Assert.AreEqual("ASK-77", CardVisuals.KeyFor("050932_T_REPOTA", new string[0]));
             Assert.AreEqual("ASK-78", CardVisuals.KeyFor("050933_T_FAITOARIINA", new string[0]));

@@ -597,7 +597,25 @@ def serve(device, host, port):
             print(f"sim connected from {addr[0]}", flush=True)
         threading.Thread(target=handle, args=(conn, addr, learner, gpu_lock, sims), daemon=True).start()
 
+def no_click_to_select():
+    """Windows: turn off this console window's QuickEdit mode. With it on, a click in the window starts selecting text
+    ("Select" in the title) and the learner freezes at its next printed line until Esc: every sim's request then waits for
+    it and times out ("Unable to read data from the transport connection"), and training goes back to the CPU."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-10)  # the console's input
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, (mode.value & ~0x0040) | 0x0080)  # no QuickEdit (0x40); ENABLE_EXTENDED_FLAGS
+    except Exception:
+        pass
+
+
 def main():
+    no_click_to_select()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=5577)

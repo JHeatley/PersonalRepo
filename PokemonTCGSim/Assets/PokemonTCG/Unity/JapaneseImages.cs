@@ -101,7 +101,7 @@ namespace PokemonTCG.Presentation
                         if (cancel) break;
                         string folder = Path.Combine(root, FolderFor(folders, item.SetCode), CardVisuals.JapaneseFolderName);
                         string stem = Path.Combine(folder, SafeName(item.SetCode) + "_" + SafeName(item.Number));
-                        if (File.Exists(stem + ".jpg") || File.Exists(stem + ".png") || File.Exists(stem + ".webp"))
+                        if (File.Exists(stem + ".jpg") || File.Exists(stem + ".png") || File.Exists(stem + ".webp") || File.Exists(stem + ".gif"))
                         {
                             Interlocked.Increment(ref skipped);
                             Interlocked.Increment(ref done);
@@ -122,8 +122,11 @@ namespace PokemonTCG.Presentation
                         }
                         catch (Exception e)
                         {
-                            Interlocked.Increment(ref failed);
-                            lastError = item.Key + ": " + (e.InnerException ?? e).Message;
+                            int n = Interlocked.Increment(ref failed);
+                            var why = e is AggregateException && e.InnerException != null ? e.InnerException : e;
+                            lastError = item.Key + ": " + why.Message;
+                            // v177.2: the whole reason in the Console (the first 20 failures), with the address that failed.
+                            if (n <= 20) Debug.LogWarning("[PokemonTCG] Japanese image " + item.Key + " failed (" + item.Url + "): " + why);
                         }
                         Interlocked.Increment(ref done);
                     }
@@ -171,13 +174,15 @@ namespace PokemonTCG.Presentation
             return s.Replace('?', '_');
         }
 
-        /// <summary>The file type from the first bytes: JPEG, PNG or WebP (null for anything else, like an error page).</summary>
+        /// <summary>The file type from the first bytes: JPEG, PNG, WebP or GIF (null for anything else, like an error page).</summary>
         public static string Extension(byte[] b)
         {
             if (b == null || b.Length < 12) return null;
             if (b[0] == 0xFF && b[1] == 0xD8) return ".jpg";
             if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) return ".png";
             if (b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return ".webp";
+            // v177.2: the official site has some older cards only as GIFs (converted to PNG on the computer, like WebP).
+            if (b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8') return ".gif";
             return null;
         }
     }

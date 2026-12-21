@@ -71,7 +71,7 @@ namespace PokemonTCG.Presentation
         private string JapaneseImagesLine()
         {
             if (jaImages == null) return jaImagesNote ?? "Japanese printings for Japanese mode, saved in each set's \"ja\" folder (about 1 a second).";
-            if (jaImages.Running) return "Downloading: " + jaImages.Saved + " saved, " + jaImages.Failed + " failed.";
+            if (jaImages.Running) return "Downloading: " + jaImages.Saved + " saved, " + jaImages.Failed + " failed" + (jaImages.LastError != null && jaImages.Failed > 0 ? " (last: " + jaImages.LastError + ")" : "") + ".";
             if (jaImagesNote != null) return jaImagesNote;
             return "Done: " + jaImages.Saved + " saved, " + jaImages.Failed + " failed" + (jaImages.LastError != null && jaImages.Failed > 0 ? " (last: " + jaImages.LastError + ")" : "") + ".";
         }

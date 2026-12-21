@@ -17,11 +17,12 @@ namespace PokemonTCG.Presentation
     /// </summary>
     public static class ImageConverter
     {
-        /// <summary>Image formats that are converted to PNG before they're loaded.</summary>
+        /// <summary>Image formats that are converted to PNG before they're loaded (v177.2: GIF too, which Windows always reads: the
+        /// official Japanese site keeps some older cards as GIFs).</summary>
         public static bool IsConvertible(string extension)
         {
             string ext = (extension ?? "").ToLowerInvariant();
-            return ext == ".avif" || ext == ".webp";
+            return ext == ".avif" || ext == ".webp" || ext == ".gif";
         }
 
         /// <summary>
@@ -34,6 +35,7 @@ namespace PokemonTCG.Presentation
             if (head[0] == (byte)'R' && head[1] == (byte)'I' && head[2] == (byte)'F' && head[3] == (byte)'F'
                 && head[8] == (byte)'W' && head[9] == (byte)'E' && head[10] == (byte)'B' && head[11] == (byte)'P')
                 return ".webp";
+            if (head[0] == (byte)'G' && head[1] == (byte)'I' && head[2] == (byte)'F' && head[3] == (byte)'8') return ".gif";
             if (head[4] == (byte)'f' && head[5] == (byte)'t' && head[6] == (byte)'y' && head[7] == (byte)'p')
             {
                 string brand = Encoding.ASCII.GetString(head, 8, 4);
