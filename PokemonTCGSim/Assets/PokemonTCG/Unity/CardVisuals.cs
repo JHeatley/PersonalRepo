@@ -1204,7 +1204,7 @@ namespace PokemonTCG.Presentation
             bool convert = ImageConverter.IsConvertible(ext);
             if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && !convert)
             {
-                b.Skipped.Add(fileName + " (only PNG, JPG, AVIF and WebP images can be loaded)");
+                b.Skipped.Add(fileName + " (only PNG, JPG, AVIF, WebP and GIF images can be loaded)");
                 return;
             }
             if (convert)
@@ -1213,7 +1213,7 @@ namespace PokemonTCG.Presentation
                 if (!path.StartsWith("jar:", StringComparison.OrdinalIgnoreCase) && HasPngOrJpgTwin(path)) return;
                 if (b.ConvertCache == null)
                 {
-                    b.Skipped.Add(fileName + " (AVIF and WebP images are converted to PNG on a computer: open the game there once, or re-save it as PNG)");
+                    b.Skipped.Add(fileName + " (AVIF, WebP and GIF images are converted to PNG on a computer: open the game there once, or re-save it as PNG)");
                     return;
                 }
             }

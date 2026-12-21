@@ -67,6 +67,7 @@ namespace PokemonTCG.Tests
             Assert.AreEqual("DLR-84", CardVisuals.KeyFor("DLR_EN_084", new[] { "Delta Reign" }));
             Assert.IsTrue(ImageConverter.IsConvertible(".avif") && ImageConverter.IsConvertible(".WEBP"));
             Assert.IsFalse(ImageConverter.IsConvertible(".png"));
+            Assert.IsTrue(ImageConverter.IsConvertible(".gif"), "v177.2: the official Japanese site's older cards");
             // v154: the Japanese sets by code or by name.
             Assert.AreEqual("M6-62", CardVisuals.KeyFor("62", new[] { "M6" }));
             Assert.AreEqual("M6-62", CardVisuals.KeyFor("062", new[] { "Storm Emeralda" }));
@@ -76,6 +77,9 @@ namespace PokemonTCG.Tests
             Assert.AreEqual(".webp", ImageConverter.RealFormat(new byte[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F', 1, 2, 3, 4, (byte)'W', (byte)'E', (byte)'B', (byte)'P' }));
             Assert.IsNull(ImageConverter.RealFormat(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0, 16, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0, 1 }), "a real JPG");
             Assert.IsNull(ImageConverter.RealFormat(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G' }), "too short to tell");
+            var gif = new byte[] { (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a', 1, 0, 1, 0, 0, 0 };
+            Assert.AreEqual(".gif", ImageConverter.RealFormat(gif));
+            Assert.AreEqual(".gif", JapaneseImages.Extension(gif));
             // v49: Crown Zenith's Galarian Gallery numbers, with or without a leading zero.
             Assert.AreEqual("CRZ-GG1", CardVisuals.KeyFor("GG01", new[] { "Crown Zenith" }));
             Assert.AreEqual("CRZ-GG13", CardVisuals.KeyFor("GG13 Diancie", new[] { "CRZ" }));
