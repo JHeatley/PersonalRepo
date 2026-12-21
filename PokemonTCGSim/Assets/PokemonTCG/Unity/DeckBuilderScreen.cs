@@ -531,7 +531,14 @@ namespace PokemonTCG.Presentation
             GUILayout.FlexibleSpace();
             if (GUILayout.Button(Loc.T("Reload images"), GUILayout.Width(120))) actions.Add(ReloadImages);
             GUILayout.EndHorizontal();
-            bool missingToggled = GUILayout.Toggle(missingImagesOnly, Loc.T(" Only cards missing an image (" + (pool.Count - imagesFound) + ")"));
+            // v177.3: the count is for the cards this tab, set and search show (it used to be the whole pool's, so Standard could
+            // say "(1)" for an Unlimited-only card and then show none).
+            var shown = pool.Where(c => MatchesFilter(c, activeSearch, activeFilter, category) && InSetFilter(c)).ToList();
+            int missingHere = shown.Count(c => !CardVisuals.HasOwnImageFile(c));
+            int missingAll = pool.Count - imagesFound;
+            bool missingToggled = GUILayout.Toggle(missingImagesOnly, missingHere == missingAll
+                ? Loc.T(" Only cards missing an image (" + missingHere + ")")
+                : Loc.T(" Only cards missing an image (" + missingHere + " here, " + missingAll + " in all)"));
             if (missingToggled != missingImagesOnly) actions.Add(() => { missingImagesOnly = missingToggled; poolScroll = Vector2.zero; });
             if (imagesFound == 0)
                 GUILayout.Label(Loc.T("No card images found. Put PNG or JPG files named like TWM_130.png in Assets/StreamingAssets/CardImages."), Hint(ui));
@@ -545,9 +552,11 @@ namespace PokemonTCG.Presentation
                 ? "Drag a card onto your deck to add it, or from your deck back here to remove it. Click a card to see it and pick its art."
                 : "Press + to add a card. Click a card's name to see it and pick its art."), Hint(ui));
 
-            var cards = pool.Where(c => MatchesFilter(c, activeSearch, activeFilter, category) && InSetFilter(c) && InImageFilter(c)).ToList();
+            var cards = shown.Where(InImageFilter).ToList();
             if (missingImagesOnly)
-                GUILayout.Label(Loc.T(cards.Count == 0 ? "Every card shown here has an image." : cards.Count + " cards shown here have no image yet."), Hint(ui));
+                GUILayout.Label(Loc.T(cards.Count > 0 ? cards.Count + " cards shown here have no image yet."
+                    : missingAll > 0 ? "Every card shown here has an image. The " + missingAll + " without one aren't in this tab, set or search (try Unlimited and All sets)."
+                    : "Every card shown here has an image."), Hint(ui));
             if (images)
             {
                 DrawPoolGrid(TakeRemainingRect(), cards, ui);
