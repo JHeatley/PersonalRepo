@@ -136,6 +136,73 @@ namespace PokemonTCG.Presentation
             return ready;
         }
 
+        // ------------------------------------------------------------------ v178.1: files that failed to convert
+
+        private const string FailuresFileName = "failed.txt";
+        private static readonly object failuresLock = new object();
+
+        /// <summary>The file and its size and time: a file that failed to convert is tried again once it changes.</summary>
+        public static string FailureStamp(string source)
+        {
+            try
+            {
+                var info = new FileInfo(source);
+                return source.Replace('\\', '/') + "\t" + info.Length + "\t" + info.LastWriteTimeUtc.Ticks;
+            }
+            catch (Exception) { return source; }
+        }
+
+        /// <summary>The files that failed to convert before (their FailureStamp), from the cache folder.</summary>
+        public static HashSet<string> FailedBefore(string cacheFolder)
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (cacheFolder == null) return set;
+            lock (failuresLock)
+            {
+                try
+                {
+                    string path = Path.Combine(cacheFolder, FailuresFileName);
+                    if (File.Exists(path))
+                        foreach (var line in File.ReadAllLines(path, Encoding.UTF8))
+                            if (line.Length > 0) set.Add(line);
+                }
+                catch (Exception) { }
+            }
+            return set;
+        }
+
+        /// <summary>Remembers files that couldn't be converted, so the next start doesn't try them again.</summary>
+        public static void RememberFailures(string cacheFolder, IList<string> sources)
+        {
+            if (cacheFolder == null || sources == null || sources.Count == 0) return;
+            lock (failuresLock)
+            {
+                try
+                {
+                    Directory.CreateDirectory(cacheFolder);
+                    var sb = new StringBuilder();
+                    foreach (var s in sources) sb.Append(FailureStamp(s)).Append('\n');
+                    File.AppendAllText(Path.Combine(cacheFolder, FailuresFileName), sb.ToString(), new UTF8Encoding(false));
+                }
+                catch (Exception) { }
+            }
+        }
+
+        /// <summary>Forgets the failures (Reload images: a codec may have been installed since).</summary>
+        public static void ForgetFailures(string cacheFolder)
+        {
+            if (cacheFolder == null) return;
+            lock (failuresLock)
+            {
+                try
+                {
+                    string path = Path.Combine(cacheFolder, FailuresFileName);
+                    if (File.Exists(path)) File.Delete(path);
+                }
+                catch (Exception) { }
+            }
+        }
+
         /// <summary>The PNG exists and isn't older than the original.</summary>
         public static bool Fresh(string source, string target)
         {
