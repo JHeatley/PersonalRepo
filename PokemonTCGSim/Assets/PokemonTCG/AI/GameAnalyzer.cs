@@ -187,6 +187,9 @@ namespace PokemonTCG.AI
             lock (gate) done++;
         }
 
+        /// <summary>The network judging your plays: the AI's, or the starting network for a beginner (v178).</summary>
+        private PolicyNet judgeNet;
+
         public GameReview Run()
         {
             var result = new GameReview();
@@ -196,7 +199,9 @@ namespace PokemonTCG.AI
                 Summarize(result);
                 var mains = decisions.Where(d => d.Request != null && d.Request.Kind == DecisionKind.MainAction && d.Snapshot != null && d.Answer != null && d.Answer.Count == 1).ToList();
 
-                neural = brain != null && brain.Policy != null && brain.Policy.Trained;
+                // v178: a beginner AI (LearningBrain.StartBeginner) knows too little to judge your plays: the starting network does.
+                judgeNet = brain != null && brain.Beginner ? LearningBrain.Coach() : brain != null ? brain.Policy : null;
+                neural = judgeNet != null && judgeNet.Trained;
                 result.Judge = neural ? "Neural AI" : "AI";
                 if (YourDeckList == null && mains.Count > 0) YourDeckList = CardsOf(mains[0].Snapshot, seat);
                 if (TheirDeckList == null && mains.Count > 0) TheirDeckList = CardsOf(mains[0].Snapshot, 1 - seat);
@@ -384,9 +389,9 @@ namespace PokemonTCG.AI
                 memory.See(r.View);
                 var choices = PolicyEncoder.Choices(r, new List<int>());
                 if (choices.Count < 2) return null;
-                var x = PolicyEncoder.Encode(r, memory, brain.Policy, choices);
+                var x = PolicyEncoder.Encode(r, memory, judgeNet, choices);
                 float value;
-                var logits = brain.Policy.Evaluate(x, out value);
+                var logits = judgeNet.Evaluate(x, out value);
                 var p = PolicyNet.Softmax(logits);
                 var probs = new double[r.Options.Count];
                 var listed = new bool[r.Options.Count];
@@ -638,8 +643,8 @@ namespace PokemonTCG.AI
         {
             if (neural)
             {
-                mine = new PolicyAgent(brain.Policy, seed * 2 + 1, seat, YourDeckList) { Greedy = true, PreviewAttacks = false };
-                theirs = new PolicyAgent(brain.Policy, seed * 2 + 2, 1 - seat, TheirDeckList) { Greedy = true, PreviewAttacks = false };
+                mine = new PolicyAgent(judgeNet, seed * 2 + 1, seat, YourDeckList) { Greedy = true, PreviewAttacks = false };
+                theirs = new PolicyAgent(judgeNet, seed * 2 + 2, 1 - seat, TheirDeckList) { Greedy = true, PreviewAttacks = false };
                 return;
             }
             mine = new LearningAgent(brain, seed * 2 + 1, yourDeck, theirDeck) { Record = false };

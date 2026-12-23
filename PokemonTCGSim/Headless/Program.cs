@@ -57,6 +57,7 @@ public static class Program
             {
                 case "train": return Train(opts);
                 case "eval": return Eval(opts);
+                case "grow": return Grow(opts);
                 case "background": return Background(opts);
                 case "version":
                     // The app checks this before a background run (an older trainer may not read the AI's file as it is now).
@@ -374,6 +375,108 @@ public static class Program
             Console.WriteLine(e);
             return 1;
         }
+    }
+
+    /// <summary>
+    /// v178: plays a run of real-style games (its best moves, no exploring) against the classic bot with one matchup, learning
+    /// a little after each one the way the app does after a game against you (PolicyTrainer.LearnFromGame), and measures its
+    /// win rate every --every games on the same held-out games (--measure). --rate 0: the same games without learning, to compare.
+    /// </summary>
+    static int Grow(Dictionary<string, string> o)
+    {
+        var db = LoadCards();
+        var decks = LoadDecks(db, o);
+        var net = LoadNet(o, DefaultOut);
+        int games = Int(o, "games", 200), every = Int(o, "every", 50), measure = Int(o, "measure", 200);
+        double rate = Dbl(o, "rate", 0.5);
+        int window = Int(o, "window", 1);
+        var recent = new List<PolicyTrainer.PlayedGame>();
+        // --memory 1: the app's whole after-game step (LearningAgent.LearnNetwork: own play, lessons kept, trusted ones rehearsed).
+        bool memory = Get(o, "memory", "0") == "1";
+        LearningBrain brain = null;
+        if (memory)
+        {
+            LearningBrain.PolicyStart = net.ToBytes();
+            brain = new LearningBrain { OwnGameRate = rate, OwnGameWindow = window, RehearseRate = Dbl(o, "rehearse", 0.25) };
+            // --beginner 1: a new AI that knows only the rules (LearningBrain.StartBeginner).
+            if (Get(o, "beginner", "0") == "1")
+            {
+                brain.StartBeginner();
+                brain.OwnGameRate = rate;
+            }
+            net = brain.Policy;
+        }
+        var scripts = StandardCards.CreateRegistry();
+        var learner = new PolicyTrainer(net, scripts, decks, 7) { Threads = Int(o, "learn-threads", 2) };
+        var judge = new PolicyTrainer(net, scripts, decks, 9) { Threads = Int(o, "threads", Math.Max(1, Environment.ProcessorCount - 1)), Matchup = decks.Count >= 2 };
+        var clock = Stopwatch.StartNew();
+        void Measure(int played)
+        {
+            double wr = judge.Evaluate(seed => new HeuristicAgent(seed), measure, 900000, out int w, out int d, out int l);
+            Console.WriteLine($"after {played} games: {wr:P1} ({w}-{d}-{l}) vs the classic bot  [{clock.Elapsed.TotalSeconds:0}s]");
+        }
+        Measure(0);
+        int won = 0;
+        for (int g = 0; g < games; g++)
+        {
+            int seed = Int(o, "seed", 5000) + g, seat = g % 2;
+            var mine = decks[decks.Count >= 2 ? (g / 2) % 2 : 0];
+            var theirs = decks[decks.Count >= 2 ? 1 - (g / 2) % 2 : 0];
+            var bot = new PolicyAgent(net, seed + 1, seat, mine.Value) { Greedy = true, Remember = true };
+            // --imitate 1 (with --memory 1): the classic bot plays your part, and the network learns from its moves after each game
+            // the way the app learns from yours (LearningAgent.LearnFromPlayer).
+            IPlayerAgent opp = new HeuristicAgent(seed + 2);
+            DecisionLog log = null;
+            if (brain != null && Get(o, "imitate", "0") == "1")
+            {
+                log = new DecisionLog();
+                opp = new LoggedAgent(opp, log);
+            }
+            var engine = new GameEngine(scripts, seat == 0 ? (IPlayerAgent)bot : opp, seat == 0 ? opp : bot) { CheckInvariants = false };
+            if (log != null) log.Engine = engine;
+            try
+            {
+                var res = engine.Run(seat == 0 ? mine.Value : theirs.Value, seat == 0 ? theirs.Value : mine.Value, seed);
+                double outcome = res.Winner < 0 ? 0 : res.Winner == seat ? 1 : -1;
+                if (outcome > 0) won++;
+                int lead = engine.State.Players[1 - seat].Prizes.Count - engine.State.Players[seat].Prizes.Count;
+                recent.Add(new PolicyTrainer.PlayedGame { Steps = new List<PolicyStep>(bot.Trajectory), Outcome = outcome, FinalLead = lead });
+                if (recent.Count > window) recent.RemoveAt(0);
+                if (brain != null) LearningAgent.LearnNetwork(brain, new List<PolicyStep>(bot.Trajectory), outcome, lead, theirs.Key);
+                if (log != null) LearningAgent.LearnFromPlayer(brain, log.Decisions(), theirs.Key, mine.Key, outcome < 0 ? 1.0 : outcome == 0 ? 0.75 : 0.5);
+                else if (rate > 0) learner.LearnFromGames(recent, rate);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine("  game " + g + ": " + e.GetType().Name + ": " + e.Message);
+            }
+            if ((g + 1) % every == 0)
+            {
+                Console.WriteLine($"  played {g + 1}: won {won} of the last {every}"
+                                  + (brain != null ? $"; {brain.Memories.Count} lessons, {brain.Memories.TrustedCount} trusted, {brain.Memories.Forgotten} forgotten" : ""));
+                won = 0;
+                Measure(g + 1);
+            }
+        }
+        if (o.TryGetValue("out", out var outPath)) Save(net, outPath);
+        learner.Dispose();
+        judge.Dispose();
+        return 0;
+    }
+
+    /// <summary>An agent whose decisions are recorded (as the app records yours), for grow --imitate.</summary>
+    sealed class LoggedAgent : IPlayerAgent
+    {
+        private readonly IPlayerAgent inner;
+        private readonly DecisionLog log;
+
+        public LoggedAgent(IPlayerAgent inner, DecisionLog log)
+        {
+            this.inner = inner;
+            this.log = log;
+        }
+
+        public List<int> Decide(DecisionRequest r) { return log.Record(inner, r); }
     }
 
     static int Eval(Dictionary<string, string> o)

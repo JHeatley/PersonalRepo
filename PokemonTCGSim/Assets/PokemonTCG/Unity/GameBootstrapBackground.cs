@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using PokemonTCG.AI;
 using PokemonTCG.Core;
 using UnityEngine;
@@ -17,7 +18,9 @@ namespace PokemonTCG.Presentation
     /// The app writes a job folder (the settings, the decklists and the AI's brain file), shows the trainer's progress, asks it
     /// to stop when you press Stop, and reloads the brain when it's done: the network, the matchups, how well it knows each
     /// deck, the card results and the session's record (Growth chart). Meanwhile the app doesn't save the brain (it would
-    /// write over the trainer's), so what the AI learns from games you play then isn't kept.
+    /// write over the trainer's). v178: between your games it takes in the network the trainer saves after every round, so the
+    /// AI changes a little at a time; your games meanwhile are kept and learned again on top of each one, and of the final
+    /// brain (LearningBrain.AdoptNetwork, CarryOver).
     /// </summary>
     public sealed partial class GameBootstrap
     {
@@ -32,6 +35,77 @@ namespace PokemonTCG.Presentation
         /// <summary>v170: the trainer was ended with Force stop (it saved nothing).</summary>
         private bool bgForced;
         private static readonly TimeSpan ForceStopAfter = TimeSpan.FromSeconds(60);
+        /// <summary>
+        /// v178, smooth background training: the network file's time when the app last took it in (or when the run started), and
+        /// the network being taken in now (on a worker thread). The trainer saves the network after every round; between your
+        /// games the app takes each one in, so the AI you play changes a round at a time instead of all at once at the end.
+        /// </summary>
+        private DateTime bgNetSeen;
+        private volatile bool adoptingNetwork;
+        private volatile int bgCheckpoints;
+
+        /// <summary>A game is being played (the AI's network isn't swapped in the middle of one).</summary>
+        private bool GameInProgress
+        {
+            get { return mode == Mode.Game && host != null && host.Engine != null && host.Engine.State != null && !host.Engine.State.IsOver; }
+        }
+
+        /// <summary>
+        /// v178: takes in the network the background trainer saved last, if it's newer (between games, never during one), and
+        /// learns your games since the run started again on top of it (LearningBrain.AdoptNetwork).
+        /// </summary>
+        private void TakeInBackgroundNetwork()
+        {
+            if (brain == null || adoptingNetwork || learningFromGame || GameInProgress || bgStopAsked != null) return;
+            string path = LearningBrain.NeuralPath(brain.FilePath);
+            DateTime t;
+            try
+            {
+                if (path == null || !File.Exists(path)) return;
+                t = File.GetLastWriteTimeUtc(path);
+            }
+            catch (IOException)
+            {
+                return;
+            }
+            if (bgNetSeen == default(DateTime))
+            {
+                bgNetSeen = t; // the file as it was when the app found the run (it may be the app's own save)
+                return;
+            }
+            if (t <= bgNetSeen || (DateTime.UtcNow - t).TotalSeconds < 2) return; // nothing new, or still being written
+            var b = brain;
+            int done = BgInt("done");
+            adoptingNetwork = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    if (b.AdoptNetwork(File.ReadAllBytes(path)))
+                    {
+                        bgNetSeen = t;
+                        bgCheckpoints++;
+                        b.AddSkillPoint(new LearningBrain.SkillPoint
+                        {
+                            When = DateTime.Now, RealGames = b.OwnGamesLearned, TrainingGames = b.GamesTrained + done, Source = "training"
+                        });
+                    }
+                }
+                catch (IOException)
+                {
+                    // The trainer was writing it: the next look (a second from now) tries again.
+                }
+                catch (Exception e)
+                {
+                    bgNetSeen = t; // don't keep failing on the same file
+                    bgMessage = "Couldn't take in the background trainer's latest network: " + e.Message;
+                }
+                finally
+                {
+                    adoptingNetwork = false;
+                }
+            });
+        }
 
         private static string BackgroundTrainerPath
         {
@@ -136,7 +210,13 @@ namespace PokemonTCG.Presentation
             if (bgPid < 0 || Time.unscaledTime < nextBgRead) return;
             nextBgRead = Time.unscaledTime + 1f;
             ReadBackgroundProgress();
-            if (BackgroundRunning) return;
+            if (BackgroundRunning)
+            {
+                TakeInBackgroundNetwork();
+                return;
+            }
+            // v178: not in the middle of a game, or while the AI is still learning from one (that would be lost with the old brain).
+            if (GameInProgress || learningFromGame || adoptingNetwork) return;
             // Done (or stopped, or failed): take the brain the trainer saved.
             bgPid = -1;
             bgProcess = null;
@@ -144,8 +224,31 @@ namespace PokemonTCG.Presentation
             string error = BgValue("lastError");
             int done = BgInt("done");
             int bgBlocksBefore = JobBlocks();
+            var before = brain;
+            int pendingGames = 0;
+            if (before != null) lock (before.PendingGames) pendingGames = before.PendingGames.Count;
             LoadBrain();
-            if (brain != null) brain.SavesPaused = false;
+            string carried = "";
+            // v178: what the app's AI learned while the trainer ran (your games, its lessons, its skill history) goes on top.
+            if (brain != null && before != null && !ReferenceEquals(before, brain) && !bgForced)
+            {
+                try
+                {
+                    brain.CarryOver(before);
+                    if (pendingGames > 0) carried = "\nGames against you while it ran, learned again on top: " + pendingGames + ".";
+                }
+                catch (Exception e)
+                {
+                    carried = "\nCouldn't carry over what it learned from your games meanwhile: " + e.Message;
+                }
+            }
+            bgNetSeen = default(DateTime);
+            bgCheckpoints = 0;
+            if (brain != null)
+            {
+                brain.SavesPaused = false;
+                SaveBrainInBackground();
+            }
             // v171: a background run must never come back with a smaller network (an out-of-date trainer did that once).
             string shrunk = brain != null && bgBlocksBefore > 0 && brain.Policy.Blocks < bgBlocksBefore
                 ? " Warning: the network came back smaller (" + brain.Policy.Blocks + " blocks, it had " + bgBlocksBefore + "). The background "
@@ -155,7 +258,7 @@ namespace PokemonTCG.Presentation
                 bgMessage = "Background training was force-stopped, so it saved nothing from this session: the AI is as it was before it started.";
             else
                 bgMessage = (BgValue("cancelled") == "1" ? "Background training stopped" : "Background training finished") + " after " + done.ToString("N0") + " games"
-                            + (string.IsNullOrEmpty(error) ? "" : " (" + error + ")") + ". What it learned is loaded: see below." + shrunk;
+                            + (string.IsNullOrEmpty(error) ? "" : " (" + error + ")") + ". What it learned is loaded: see below." + carried + shrunk;
             bgForced = false;
             nextBrainRefresh = 0f;
         }
@@ -301,6 +404,9 @@ namespace PokemonTCG.Presentation
                 brain.SavesPaused = false;
                 brain.Save();
                 brain.SavesPaused = true;
+                lock (brain.PendingGames) brain.PendingGames.Clear();
+                bgNetSeen = default(DateTime); // the first look takes the file as it is now (just saved) as the starting point
+                bgCheckpoints = 0;
 
                 string args = "background --job \"" + dir + "\" --root \"" + Path.GetFullPath(Path.Combine(Application.dataPath, "..")) + "\"";
                 if (skipCpu && CpuThreads.Parse(skipCpuText).Count > 0) args += " --skip-cpu " + string.Join(",", CpuThreads.Parse(skipCpuText).Select(n => n.ToString(CultureInfo.InvariantCulture)).ToArray());

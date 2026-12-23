@@ -621,6 +621,7 @@ Test against the classic bot: won {0} before training, {1} after	クラシック
 The AI is back to how it was before this session.	AIはこのセッションの前の状態に戻りました。
 The AI is learning from this game...	AIがこの試合から学んでいます...
 The AI learned from this game ({0} of your decisions studied).	AIはこの試合から学びました（あなたの判断 {0}個を学習）。
+The AI learned from this game ({0} of its own decisions and {1} of yours studied).	AIはこの試合から学びました（自分の判断 {0}個とあなたの判断 {1}個を学習）。
 The AI was reset: it plays like the classic bot again and will learn from scratch.	AIをリセットしました。またクラシックボットのようにプレイし、一から学びます。
 The AI's file: {0}	AIのファイル: {0}
 The classic bot plays the same way every game.	クラシックボットは毎回同じようにプレイします。
@@ -1124,3 +1125,19 @@ Japanese printings for Japanese mode, saved in each set's "ja" folder (about 1 a
 Downloading: {0} saved, {1} failed.	ダウンロード中: 保存 {0}枚、失敗 {1}枚。
 Done: {0} saved, {1} failed{2}.	完了: 保存 {0}枚、失敗 {1}枚{2}。
  (last: {0})	（最後: {0}）
+From its own games against you: after each one it learns a little from how its own play went (what won, what lost), as well as from your play. Games learned from: {0} ({1} of its decisions).	あなたとの試合から: 毎試合のあと、あなたのプレイに加えて、自分のプレイの結果（何で勝ち、何で負けたか）からも少しずつ学びます。学んだ試合: {0}（自分の判断 {1}個）。
+It started as a beginner, so it learns more from each of its first few hundred games.	初心者から始めたので、最初の数百試合は1試合ごとにより多く学びます。
+Background training rounds taken in so far (between your games): {0}. Your games since it started are learned again on top of each.	これまでに取り込んだバックグラウンド学習のラウンド（あなたの試合の合間に）: {0}。開始後のあなたとの試合は、そのたびに上から学び直します。
+What it remembers from your games (★ trusted: several games agree, so it practises them after each game; the others wait for more games and fade if they don't hold up) · lessons: {0}, trusted: {1}, forgotten: {2}	あなたとの試合で覚えたこと（★信頼済み: 複数の試合で同じ結果なので、毎試合のあとに練習します。ほかはもっと試合を待ち、裏付けがなければ薄れていきます）· 教訓: {0}、信頼済み: {1}、忘れた: {2}
+How its skill has grown, newest first (every {0} games against you, a {1}-game test against the classic bot with the decks of that game) · entries: {2}	実力の伸び（新しい順。あなたとの{0}試合ごとに、その試合のデッキでクラシックボットと{1}試合のテスト）· 記録: {2}
+Start a beginner AI	初心者AIを始める
+A new AI that knows only the rules: it plays badly at first and gets better game by game (from its own games, yours and any training). Its skill history above shows how it grows. Erases everything the current AI learned.	ルールしか知らない新しいAI: 最初は下手ですが、試合ごとに（自分の試合、あなたのプレイ、学習から）上達します。上の実力の伸びで成長が見られます。今のAIが学んだことはすべて消えます。
+A new AI that knows only the rules: it plays badly at first and gets better game by game (from its own games, yours and any training). Its skill history above shows how it grows. Erases everything the current AI learned. (Not while training runs.)	ルールしか知らない新しいAI: 最初は下手ですが、試合ごとに（自分の試合、あなたのプレイ、学習から）上達します。上の実力の伸びで成長が見られます。今のAIが学んだことはすべて消えます。（学習中はできません。）
+Erase the current AI and start a beginner?	今のAIを消して初心者を始めますか？
+Yes, start a beginner	はい、初心者を始める
+A beginner AI has started: it knows only the rules. Play it (or train it) and watch it improve in its skill history.	初心者AIを始めました。ルールしか知りません。対戦（または学習）して、実力の伸びで上達を見てください。
+Neural AI (started as a beginner): trained on {0} games, learned from {1} of yours	ニューラルAI（初心者から）: {0}試合で学習、あなたの{1}試合から学習
+Games against you while it ran, learned again on top: {0}.	学習中のあなたとの試合（上から学び直し）: {0}。
+Couldn't carry over what it learned from your games meanwhile: {0}	その間のあなたとの試合で学んだことを引き継げませんでした: {0}
+Couldn't take in the background trainer's latest network: {0}	バックグラウンド学習の最新ネットワークを取り込めませんでした: {0}
+The AI's skill test didn't run: {0}	AIの実力テストが実行できませんでした: {0}

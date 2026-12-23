@@ -95,6 +95,8 @@ namespace PokemonTCG.Presentation
         private bool trainMeasure = true;
         private bool confirmReset;
         private bool sessionUndone;
+        private Vector2 trainScrollMemories, trainScrollSkill;
+        private bool confirmBeginner;
         private Vector2 trainScrollA, trainScrollB, trainScrollInfo, trainScrollMatchups, trainScrollLessons, trainScrollDecks, trainScrollSettings;
         private GUIStyle listRowStyle;
         private float listRowHeight = 20f;
@@ -140,6 +142,98 @@ namespace PokemonTCG.Presentation
             /// <summary>What happened in the league, newest first.</summary>
             public List<string> LeagueEvents = new List<string>();
             private string[] lessonText;
+            /// <summary>v178: what it remembers from your games (ExperienceMemory), the skill history (newest first), the beginner start.</summary>
+            public List<ExperienceMemory.Lesson> Memories = new List<ExperienceMemory.Lesson>();
+            public int MemoryTrusted, MemoryForgotten, MemoryGames;
+            public Func<ExperienceMemory.Lesson, bool> IsTrusted = l => false;
+            public List<LearningBrain.SkillPoint> Skill = new List<LearningBrain.SkillPoint>();
+            public bool Beginner;
+            public int OwnGames;
+            public long OwnDecisions;
+            public int Checkpoints;
+
+            public string MemoryRow(int k)
+            {
+                var l = Memories[k];
+                int good = (int)Math.Round(l.Good), all = (int)Math.Round(l.Good + l.Bad);
+                bool worked = l.Mean >= 0;
+                bool trusted = IsTrusted(l);
+                if (Loc.IsJapanese)
+                    return "   " + (trusted ? "★ " : "・ ") + l.Opponent + "相手: " + JapaneseMove(l) + " · " + all + "試合中" + (worked ? good : all - good)
+                           + (worked ? "試合でうまくいった" : "試合で裏目に出た") + (trusted ? "（信頼済み・練習" + l.Rehearsed + "回）" : "（まだ確信なし）");
+                return "   " + (trusted ? "★ " : "· ") + "Against " + l.Opponent + ": " + EnglishMove(l) + " · " + (worked ? "worked" : "was punished")
+                       + " in about " + (worked ? good : all - good) + " of " + all + (all == 1 ? " game" : " games")
+                       + (trusted ? " (trusted, practised " + l.Rehearsed + (l.Rehearsed == 1 ? " time)" : " times)") : " (not sure yet)");
+            }
+
+            private static string EnglishMove(ExperienceMemory.Lesson l)
+            {
+                string c = l.Card;
+                string what;
+                switch (l.Verb)
+                {
+                    case "bench": what = "benching " + c; break;
+                    case "evolve": what = "evolving into " + c; break;
+                    case "attach": what = "attaching " + c; break;
+                    case "play": what = "playing " + c; break;
+                    case "ability": what = "using " + c + "'s Ability"; break;
+                    case "retreat": what = "retreating"; break;
+                    case "attack": what = "attacking with " + c; break;
+                    case "end": what = "ending the turn"; break;
+                    case "start": what = "starting with " + c + " Active"; break;
+                    case "promote": what = "promoting " + c; break;
+                    case "take": what = "choosing " + c; break;
+                    case "target": what = "picking " + c; break;
+                    default: what = l.Verb + " " + c; break;
+                }
+                return what + (l.Phase == 0 ? " early" : l.Phase == 1 ? " in the middle of the game" : " late in the game");
+            }
+
+            private static string JapaneseMove(ExperienceMemory.Lesson l)
+            {
+                string c = string.IsNullOrEmpty(l.Card) ? "" : Loc.CardName(l.Card);
+                string when = l.Phase == 0 ? "序盤に" : l.Phase == 1 ? "中盤に" : "終盤に";
+                switch (l.Verb)
+                {
+                    case "bench": return when + c + "をベンチに出す";
+                    case "evolve": return when + c + "に進化する";
+                    case "attach": return when + c + "をつける";
+                    case "play": return when + c + "を使う";
+                    case "ability": return when + c + "の特性を使う";
+                    case "retreat": return when + "にげる";
+                    case "attack": return when + c + "でワザを使う";
+                    case "end": return when + "番を終える";
+                    case "start": return c + "をバトル場にしてはじめる";
+                    case "promote": return when + c + "をバトル場に出す";
+                    case "take": return when + c + "を選ぶ";
+                    case "target": return when + c + "を選ぶ";
+                    default: return when + l.Verb + " " + c;
+                }
+            }
+
+            public string SkillRow(int k)
+            {
+                var p = Skill[k];
+                string when = p.When.ToString("yyyy-MM-dd HH:mm");
+                bool ja = Loc.IsJapanese;
+                switch (p.Source)
+                {
+                    case "test":
+                        return ja
+                            ? "   " + when + "  テスト: クラシックボットに" + (p.Benchmark * 100).ToString("0") + "%（" + p.BenchmarkGames + "試合、" + p.Decks + "）· 実戦" + p.RealGames + "試合目"
+                            : "   " + when + "  Test: " + (p.Benchmark * 100).ToString("0") + "% against the classic bot (" + p.BenchmarkGames + " games, " + p.Decks + ") · after "
+                              + p.RealGames + (p.RealGames == 1 ? " real game" : " real games");
+                    case "training":
+                        return ja
+                            ? "   " + when + "  バックグラウンド学習の成果を取り込み（学習" + p.TrainingGames.ToString("N0") + "試合）"
+                            : "   " + when + "  Took in a round of background training (" + p.TrainingGames.ToString("N0") + " training games)";
+                    default:
+                        string result = ja ? (p.Result > 0 ? "勝ち" : p.Result < 0 ? "負け" : "引き分け") : (p.Result > 0 ? "won" : p.Result < 0 ? "lost" : "draw");
+                        return ja
+                            ? "   " + when + "  あなたとの" + p.RealGames + "試合目: " + result + "（" + p.Decks + "）"
+                            : "   " + when + "  Game " + p.RealGames + " against you: " + result + " (" + p.Decks + ")";
+                }
+            }
 
             /// <summary>The league's members, then its history.</summary>
             public string LeagueRow(int k)
@@ -283,7 +377,11 @@ namespace PokemonTCG.Presentation
         {
             if ((!opponentLearning && !forceLearning) || brain == null) return new HeuristicAgent(seed);
             var agent = new LearningAgent(brain, seed, myDeckName, oppDeckName) { Training = false, Record = learnFromGame, Style = AiStyle.Neural };
-            if (learnFromGame) learningBot = agent;
+            if (learnFromGame)
+            {
+                learningBot = agent;
+                agent.RememberNetworkGame = true; // v178: the network learns from its own play once the game is over
+            }
             if (lookAhead > 0 && agent.Neural != null) agent.Neural.Search = MakeSearch();
             return agent;
         }
@@ -325,10 +423,11 @@ namespace PokemonTCG.Presentation
         {
             if (!opponentLearning) return "The classic bot plays the same way every game.";
             if (brain == null) return "";
-            string line = "Neural AI: trained on " + brain.GamesTrained.ToString("N0") + " games, learned from " + brain.GamesVsYou + " of yours";
+            string line = (brain.Beginner ? "Neural AI (started as a beginner): " : "Neural AI: ") + "trained on " + brain.GamesTrained.ToString("N0")
+                          + " games, learned from " + brain.GamesVsYou + " of yours";
             long steps = brain.Policy.Steps;
             string origin = brain.Policy.Origin;
-            line += ", network " + (string.IsNullOrEmpty(origin) ? "" : "from the " + origin + ", ") + steps.ToString("N0") + " learning steps here";
+            line += ", network " + (string.IsNullOrEmpty(origin) || brain.Beginner ? "" : "from the " + origin + ", ") + steps.ToString("N0") + " learning steps here";
             line += ".";
             var st = trainView;
             if (st != null && st.Running) line += "  Training now: " + st.Done + " / " + st.Games + ".";
@@ -360,6 +459,11 @@ namespace PokemonTCG.Presentation
             BeginRatedGame(state, seat, yourDeck, theirDeck); // v157: after StartReview (it rates any earlier game left waiting)
             learnStatus = b != null && bot != null ? "The AI is learning from this game..." : null;
             learningFromGame = b != null && bot != null;
+            bool keepForBackground = BackgroundRunning; // v178: the trainer owns the files: keep the game to learn again on top of its network
+            int botSeat = 1 - seat;
+            var testDecks = SkillTestDecks(engine, botSeat, theirDeck, yourDeck);
+            int testPrizes = engine.PrizeCount;
+            var testRules = engine.Rules;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
@@ -367,11 +471,21 @@ namespace PokemonTCG.Presentation
                     if (b != null && bot != null)
                     {
                         bot.LearnFromGame(engine);
+                        var own = bot.LearnNetworkFromGame(engine);
                         double weight = state.Winner == seat ? 1.0 : state.Winner < 0 ? 0.75 : 0.5;
                         int studied = LearningAgent.LearnFromPlayer(b, decisions, yourDeck, theirDeck, weight);
                         b.IncrementCounters(0, 1, studied);
+                        if (keepForBackground)
+                            lock (b.PendingGames)
+                                b.PendingGames.Add(new LearningBrain.PendingGame
+                                {
+                                    Game = bot.LastNetworkGame, Decisions = decisions, YourDeck = yourDeck, TheirDeck = theirDeck, Weight = weight
+                                });
+                        if (own != null) AddGameSkillPoint(b, state.Winner < 0 ? 0 : state.Winner == botSeat ? 1 : -1, testDecks);
                         b.Save();
-                        learnStatus = "The AI learned from this game (" + studied + " of your decisions studied).";
+                        learnStatus = own != null
+                            ? "The AI learned from this game (" + own.Decisions + " of its own decisions and " + studied + " of yours studied)."
+                            : "The AI learned from this game (" + studied + " of your decisions studied).";
                     }
                 }
                 catch (Exception e)
@@ -383,7 +497,71 @@ namespace PokemonTCG.Presentation
                     learningFromGame = false;
                 }
                 a.Run();
+                // v178: every few games, a short test against the classic bot (after the review, so it never holds the review up).
+                if (b != null && bot != null && skillTestDue) RunSkillTest(b, testDecks, testPrizes, testRules);
             });
+        }
+
+        /// <summary>v178: real games between the skill history's tests against the classic bot, and the games each test plays.</summary>
+        private const int SkillTestEvery = 10, SkillTestGames = 20;
+        private volatile bool skillTestDue;
+
+        /// <summary>The decks of the game just played (the AI's first), for the skill test; null when they can't be read.</summary>
+        private static List<KeyValuePair<string, List<CardDef>>> SkillTestDecks(GameEngine engine, int botSeat, string botDeck, string yourDeck)
+        {
+            var mine = engine.StartingDeck(botSeat);
+            var theirs = engine.StartingDeck(1 - botSeat);
+            if (mine == null || theirs == null) return null;
+            return new List<KeyValuePair<string, List<CardDef>>>
+            {
+                new KeyValuePair<string, List<CardDef>>(botDeck, mine.ToList()),
+                new KeyValuePair<string, List<CardDef>>(yourDeck, theirs.ToList())
+            };
+        }
+
+        /// <summary>v178: a point of the skill history for a real game (its result for the AI), marking a test as due every few games.</summary>
+        private void AddGameSkillPoint(LearningBrain b, int result, List<KeyValuePair<string, List<CardDef>>> decks)
+        {
+            b.AddSkillPoint(new LearningBrain.SkillPoint
+            {
+                When = DateTime.Now, RealGames = b.OwnGamesLearned, TrainingGames = b.GamesTrained, Source = "game", Result = result,
+                Decks = decks != null ? decks[0].Key + " vs " + decks[1].Key : ""
+            });
+            if (decks != null && (b.OwnGamesLearned == 1 || b.OwnGamesLearned % SkillTestEvery == 0)) skillTestDue = true;
+        }
+
+        /// <summary>
+        /// v178: the skill test: the AI's network (its best moves, no look-ahead) plays SkillTestGames games against the classic bot
+        /// with the decks of the game just played, on one thread, and the result goes into the skill history.
+        /// </summary>
+        private void RunSkillTest(LearningBrain b, List<KeyValuePair<string, List<CardDef>>> decks, int prizes, GameRules rules)
+        {
+            skillTestDue = false;
+            if (decks == null) return;
+            try
+            {
+                var trainer = new PolicyTrainer(b.Policy, StandardCards.CreateRegistry(), decks, 77) { Threads = 1, Matchup = true, PrizeCount = prizes, Rules = rules };
+                try
+                {
+                    int w, d, l;
+                    double rate = trainer.Evaluate(seed => new HeuristicAgent(seed), SkillTestGames, 424242, out w, out d, out l);
+                    if (rate < 0) return;
+                    b.AddSkillPoint(new LearningBrain.SkillPoint
+                    {
+                        When = DateTime.Now, RealGames = b.OwnGamesLearned, TrainingGames = b.GamesTrained, Source = "test", Benchmark = rate,
+                        BenchmarkGames = w + d + l, Decks = decks[0].Key + " vs " + decks[1].Key
+                    });
+                    b.Save();
+                }
+                finally
+                {
+                    trainer.Dispose();
+                }
+            }
+            catch (Exception e)
+            {
+                learnStatus = "The AI's skill test didn't run: " + e.Message;
+            }
         }
 
         // ------------------------------------------------------------------ Train screen
@@ -438,7 +616,17 @@ namespace PokemonTCG.Presentation
                     ChampionVersion = brain.ChampionVersion,
                     ChampionChecks = Enumerable.Reverse(brain.ChampionChecks).ToList(),
                     League = brain.League.Members(),
-                    LeagueEvents = Enumerable.Reverse(brain.League.Events()).ToList()
+                    LeagueEvents = Enumerable.Reverse(brain.League.Events()).ToList(),
+                    Memories = brain.Memories.Lessons(),
+                    MemoryTrusted = brain.Memories.TrustedCount,
+                    MemoryForgotten = brain.Memories.Forgotten,
+                    MemoryGames = brain.Memories.Games,
+                    IsTrusted = brain.Memories.IsTrusted,
+                    Skill = Enumerable.Reverse(brain.SkillHistory()).ToList(),
+                    Beginner = brain.Beginner,
+                    OwnGames = brain.OwnGamesLearned,
+                    OwnDecisions = brain.OwnDecisionsLearned,
+                    Checkpoints = bgCheckpoints
                 };
                 brainView.LeagueShares = League.PickShares(brainView.League);
             }
@@ -666,6 +854,19 @@ namespace PokemonTCG.Presentation
             confirmReset = false;
             nextBrainRefresh = 0f;
             trainMessage = "The AI was reset: it plays like the classic bot again and will learn from scratch.";
+        }
+
+        /// <summary>v178: erases the AI and starts a beginner (LearningBrain.StartBeginner).</summary>
+        private void StartBeginnerBrain()
+        {
+            if ((training != null && training.Running) || BackgroundRunning) return;
+            brain.StartBeginner();
+            brainError = null;
+            SaveBrainInBackground();
+            confirmBeginner = false;
+            confirmReset = false;
+            nextBrainRefresh = 0f;
+            trainMessage = "A beginner AI has started: it knows only the rules. Play it (or train it) and watch it improve in its skill history.";
         }
 
         private Texture2D ChartTexture(ref Texture2D tex, Color color)
@@ -1100,6 +1301,26 @@ namespace PokemonTCG.Presentation
                                 + (b.Matchups.Count == 1 ? " matchup" : " matchups")), Hint(ui));
                 trainScrollMatchups = DrawScrollList(ui, trainScrollMatchups, b.Matchups.Count, listMax, b.MatchupRow);
             }
+            // v178: how it learns from its own games, what it remembers from them, and how its skill has grown.
+            GUILayout.Label(Loc.T("From its own games against you: after each one it learns a little from how its own play went (what won, what lost), "
+                            + "as well as from your play. Games learned from: " + b.OwnGames.ToString("N0") + " (" + b.OwnDecisions.ToString("N0") + " of its decisions)."), Hint(ui));
+            if (b.Beginner)
+                GUILayout.Label(Loc.T("It started as a beginner, so it learns more from each of its first few hundred games."), Hint(ui));
+            if (b.Checkpoints > 0)
+                GUILayout.Label(Loc.T("Background training rounds taken in so far (between your games): " + b.Checkpoints + ". Your games since it started are learned again on top of each."), Hint(ui));
+            if (b.Memories.Count > 0)
+            {
+                GUILayout.Label(Loc.T("What it remembers from your games (★ trusted: several games agree, so it practises them after each game; the others wait for more "
+                                + "games and fade if they don't hold up) · lessons: " + b.Memories.Count + ", trusted: " + b.MemoryTrusted + ", forgotten: "
+                                + b.MemoryForgotten), Hint(ui));
+                trainScrollMemories = DrawScrollList(ui, trainScrollMemories, b.Memories.Count, listMax, b.MemoryRow);
+            }
+            if (b.Skill.Count > 0)
+            {
+                GUILayout.Label(Loc.T("How its skill has grown, newest first (every " + SkillTestEvery + " games against you, a " + SkillTestGames
+                                + "-game test against the classic bot with the decks of that game) · entries: " + b.Skill.Count), Hint(ui));
+                trainScrollSkill = DrawScrollList(ui, trainScrollSkill, b.Skill.Count, listMax, b.SkillRow);
+            }
             if (b.Lessons.Count > 0)
             {
                 GUILayout.Label(Loc.T("Its lessons, strongest first (+ plays it likes more than the classic bot, − plays it likes less) · "
@@ -1119,6 +1340,24 @@ namespace PokemonTCG.Presentation
                 GUILayout.Label(Loc.T("Erase everything the AI learned?"), ui.Error);
                 if (GUILayout.Button(Loc.T("Yes, reset it"), GUILayout.Width(120))) actions.Add(ResetBrain);
                 if (GUILayout.Button(Loc.T("Cancel"), GUILayout.Width(80))) actions.Add(() => confirmReset = false);
+            }
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
+            // v178: a new AI that knows only the rules.
+            GUILayout.BeginHorizontal();
+            GUI.enabled = !running && !BackgroundRunning;
+            if (!confirmBeginner)
+            {
+                if (GUILayout.Button(Loc.T("Start a beginner AI"), GUILayout.Width(170))) actions.Add(() => confirmBeginner = true);
+                GUILayout.Label(Loc.T("A new AI that knows only the rules: it plays badly at first and gets better game by game (from its own games, yours and any "
+                                + "training). Its skill history above shows how it grows. Erases everything the current AI learned."
+                                + (running || BackgroundRunning ? " (Not while training runs.)" : "")), Hint(ui));
+            }
+            else
+            {
+                GUILayout.Label(Loc.T("Erase the current AI and start a beginner?"), ui.Error);
+                if (GUILayout.Button(Loc.T("Yes, start a beginner"), GUILayout.Width(170))) actions.Add(StartBeginnerBrain);
+                if (GUILayout.Button(Loc.T("Cancel"), GUILayout.Width(80))) actions.Add(() => confirmBeginner = false);
             }
             GUI.enabled = true;
             GUILayout.EndHorizontal();

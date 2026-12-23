@@ -72,6 +72,37 @@ that does best. It is much slower (about 20 seconds of CPU a game for quick);
 `--search-playouts N` and `--search-seconds S` change how much it thinks per move.
 `--vs FILE --search quick` with the same network as `--net` measures what looking ahead adds.
 
+## grow
+
+Measures how the network changes when it learns a little after each game, the way the sim's Neural AI does after
+every game against you: it plays a run of games (its best moves, one matchup, against the classic bot) and after
+each one takes one small learning step from its own play in it. Every `--every` games it plays the same `--measure`
+held-out games against the classic bot, so the numbers can be compared.
+
+    dotnet run -c Release -- grow --decks dragapult,garchomp --games 300 --every 100 --measure 200
+
+| Option | Default | |
+|---|---|---|
+| `--rate R` | 0.5 | the step after each game, as a share of the training rate (the sim uses 0.1) |
+| `--window N` | 1 | learn from the last N games together in each step |
+| `--memory 1` | off | the sim's whole after-game step: also keep lessons and practise the trusted ones |
+| `--rehearse R` | 0.25 | how much practised lessons count against the game's own decisions (with `--memory 1`) |
+| `--beginner 1` | off | start from a network that knows only the rules (with `--memory 1`) |
+| `--imitate 1` | off | also learn from the classic bot's moves after each game, as the sim learns from yours (with `--memory 1`) |
+| `--seed N` | 5000 | the run's games (the measure always plays the same ones) |
+| `--out FILE` | | save the network at the end |
+
+What it showed (v178), from the starting network in Dragapult vs Garchomp (37.5% against the classic bot): a full
+training-size step after every game (`--rate 0.5`) made it worse (27.5% after 300 games), because one game is a
+very noisy lesson; at `--rate 0.1` it stays within the measure's noise (about 5 points either way over 300 games),
+so it changes gradually and safely. Lessons are practised only once enough games agree (5 or more, 80% the same
+way, clearly more than chance), which a single matchup rarely reaches in a few hundred games.
+
+A beginner (`--beginner 1`) starts at about 12% against the classic bot. Learning from its own games alone, it went
+12, 10, 14, 18, 21, 16, 10% over 600 games (no clear trend). Also learning from its opponent's moves (`--imitate 1`,
+like playing against you), it went 12, 18, 8, 14, 21, 23, 20%. That is a slow climb, but each measure is only 100 games,
+so any one number can be about 8 points off.
+
 ## Using what you trained in the sim
 
 The sim keeps the Neural AI's network next to the AI's file (the Save Folders screen

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using PokemonTCG.Core;
 
@@ -403,6 +404,128 @@ namespace PokemonTCG.AI
             return Tuple.Create(samples, r, game);
         }
 
+        /// <summary>
+        /// v178: learns from one real game the network played (against you), the way a person takes something from each game: one
+        /// small PPO step over its own decisions, credited with how the game went (won, lost, the Prize race) like a training
+        /// game, at rateScale times the training rate (0.5: about a 40th of what a round of 128 training games teaches). Returns
+        /// the step's numbers, or null when there was nothing to learn from (fewer than 2 decisions).
+        /// </summary>
+        public PolicyRound LearnFromGame(List<PolicyStep> trajectory, double outcome, int finalLead, double rateScale)
+        {
+            if (trajectory == null || trajectory.Count < 2 || rateScale <= 0) return null;
+            var samples = Finish(trajectory, outcome, finalLead);
+            return LearnSamples(samples, outcome, rateScale);
+        }
+
+        /// <summary>One played game, kept to learn from again (LearnFromGames).</summary>
+        public sealed class PlayedGame
+        {
+            public List<PolicyStep> Steps;
+            public double Outcome;
+            public int FinalLead;
+        }
+
+        /// <summary>
+        /// v178: one small step over several recent games at once (the newest last), so one lucky or unlucky game can't swing it:
+        /// each game's decisions are credited with how that game went, and the step averages them.
+        /// </summary>
+        public PolicyRound LearnFromGames(IList<PlayedGame> games, double rateScale)
+        {
+            return LearnFromGames(games, null, rateScale, 0);
+        }
+
+        /// <summary>
+        /// v178: how much better (+) or worse (-) each decision of a game turned out than the network expected then (the advantage
+        /// training uses: the Prize race and the result against its own guess at the time).
+        /// </summary>
+        public float[] Credits(List<PolicyStep> trajectory, double outcome, int finalLead)
+        {
+            if (trajectory == null || trajectory.Count == 0) return new float[0];
+            var samples = Finish(trajectory, outcome, finalLead);
+            var credit = new float[samples.Count];
+            for (int i = 0; i < credit.Length; i++) credit[i] = samples[i].Adv;
+            return credit;
+        }
+
+        /// <summary>A remembered move to practise again (ExperienceMemory): the decision, the move, how likely it was then (log), its credit.</summary>
+        public sealed class Rehearsal
+        {
+            public PolicyInput Input;
+            public int Action;
+            public float LogP, Credit;
+        }
+
+        /// <summary>
+        /// v178: what one real game teaches, in one small step: its own decisions (the recent games: LearnFromGames) and remembered
+        /// moments of trusted lessons (rehearse), toward the moves the lessons say worked and away from those they say were
+        /// punished. A remembered move is measured against how likely it was when it was played, so the step's clip stops pushing it
+        /// once the network has taken the lesson in (it isn't drilled further every game). Their value (who's winning) isn't
+        /// changed by the lessons.
+        /// </summary>
+        public PolicyRound LearnFromGames(IList<PlayedGame> games, IList<Rehearsal> rehearse, double rateScale, double rehearseShare)
+        {
+            if (rateScale <= 0) return null;
+            var samples = new List<Sample>();
+            double outcome = 0;
+            if (games != null)
+                foreach (var g in games)
+                {
+                    if (g == null || g.Steps == null || g.Steps.Count < 2) continue;
+                    samples.AddRange(Finish(g.Steps, g.Outcome, g.FinalLead));
+                    outcome = g.Outcome;
+                }
+            int own = samples.Count;
+            if (rehearse != null && rehearse.Count > 0 && rehearseShare > 0)
+            {
+                var list = rehearse.Where(m => m != null && m.Input != null && m.Action >= 0 && m.Action < m.Input.Count).ToList();
+                for (int b = 0; b < list.Count; b += 32)
+                {
+                    int n = Math.Min(32, list.Count - b);
+                    var xs = new PolicyInput[n];
+                    for (int k = 0; k < n; k++) xs[k] = list[b + k].Input;
+                    var passes = Net.ForwardPooled(xs);
+                    for (int k = 0; k < n; k++)
+                        samples.Add(new Sample
+                        {
+                            Input = xs[k], Action = list[b + k].Action, LogP = list[b + k].LogP,
+                            Adv = (float)(list[b + k].Credit * rehearseShare), Ret = passes[k].Value
+                        });
+                }
+            }
+            if (samples.Count < 2) return null;
+            var round = LearnSamples(samples, outcome, rateScale);
+            round.Games = games != null ? games.Count : 0;
+            round.Decisions = own;
+            round.Searched = samples.Count - own; // the remembered moments practised
+            return round;
+        }
+
+        /// <summary>v178: advantages of a small batch are only scaled (by at least this), not centred (see Learn).</summary>
+        public double MinAdvantageScale = 0.25;
+        private bool centerAdvantages = true;
+
+        private PolicyRound LearnSamples(List<Sample> samples, double outcome, double rateScale)
+        {
+            var round = new PolicyRound { Games = 1, Decisions = samples.Count, LearnerSeats = 1, LearnerWins = outcome > 0 ? 1 : 0, Draws = outcome == 0 ? 1 : 0 };
+            double rate = Net.LearningRate;
+            int epochs = Epochs;
+            try
+            {
+                Net.LearningRate = rate * rateScale;
+                Epochs = 1;
+                centerAdvantages = false;
+                Learn(samples, round);
+            }
+            finally
+            {
+                Net.LearningRate = rate;
+                Epochs = epochs;
+                centerAdvantages = true;
+            }
+            rounds++;
+            return round;
+        }
+
         /// <summary>Generalized advantage estimation over one player's decisions in one game.</summary>
         private List<Sample> Finish(List<PolicyStep> traj, double outcome, int finalLead)
         {
@@ -448,7 +571,15 @@ namespace PokemonTCG.AI
             foreach (var s in samples) sq += (s.Adv - mean) * (s.Adv - mean);
             double std = Math.Sqrt(sq / samples.Count) + 1e-8;
             var adv = new float[samples.Count];
-            for (int i = 0; i < samples.Count; i++) adv[i] = (float)((samples[i].Adv - mean) / std);
+            if (centerAdvantages)
+                for (int i = 0; i < samples.Count; i++) adv[i] = (float)((samples[i].Adv - mean) / std);
+            else
+            {
+                // v178, one game (or remembered lessons): centring would throw away whether it went better or worse than the network
+                // expected (after a loss, half its moves would still be pushed up). Keep the sign; only scale, within limits.
+                double scale = 1 / Math.Max(std, MinAdvantageScale);
+                for (int i = 0; i < samples.Count; i++) adv[i] = (float)Math.Max(-3, Math.Min(3, samples[i].Adv * scale));
+            }
 
             var order = new int[samples.Count];
             for (int i = 0; i < order.Length; i++) order[i] = i;

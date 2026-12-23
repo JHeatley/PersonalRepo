@@ -216,6 +216,83 @@ namespace PokemonTCG.AI
             Trajectory.Clear();
         }
 
+        /// <summary>
+        /// v178: keep the Neural AI's own decisions in this game (without playing any differently), so the network can learn from
+        /// how its own play went once the game is over (LearnNetworkFromGame). Set for a real game against you.
+        /// </summary>
+        public bool RememberNetworkGame
+        {
+            get { return neural != null && neural.Remember; }
+            set { if (neural != null) neural.Remember = value; }
+        }
+
+        /// <summary>
+        /// v178: the network learns a little from its own play in this game (call once it's over): one small step toward what
+        /// won and away from what lost (LearningBrain.OwnGameRate), then it forgets the game. Null when there was nothing to learn
+        /// (it didn't play with the network, or made fewer than 2 choices).
+        /// </summary>
+        /// <summary>v178: the game LearnNetworkFromGame last learned from (kept while background training runs: LearningBrain.PendingGame).</summary>
+        public PolicyTrainer.PlayedGame LastNetworkGame;
+
+        public PolicyRound LearnNetworkFromGame(GameEngine engine)
+        {
+            if (neural == null || brain == null || engine == null || engine.State == null) return null;
+            var traj = neural.Trajectory;
+            try
+            {
+                int me = neural.Seat;
+                if (me < 0 || traj.Count < 2 || !brain.Policy.Trained) return null;
+                var s = engine.State;
+                double outcome = s.Winner < 0 ? 0 : s.Winner == me ? 1 : -1;
+                int finalLead = s.Players[1 - me].Prizes.Count - s.Players[me].Prizes.Count;
+                var steps = new List<PolicyStep>(traj);
+                LastNetworkGame = new PolicyTrainer.PlayedGame { Steps = steps, Outcome = outcome, FinalLead = finalLead };
+                return LearnNetwork(brain, steps, outcome, finalLead, OppDeck);
+            }
+            finally
+            {
+                traj.Clear();
+            }
+        }
+
+        /// <summary>
+        /// v178: what the network takes from one real game: a small step from its own play (with the last few games: OwnGameWindow),
+        /// the moments that swung it kept as lessons (ExperienceMemory), then the lessons enough games agree on rehearsed.
+        /// </summary>
+        public static PolicyRound LearnNetwork(LearningBrain brain, List<PolicyStep> steps, double outcome, int finalLead, string opponent)
+        {
+            if (brain == null || steps == null || steps.Count < 2) return null;
+            var trainer = new PolicyTrainer(brain.Policy, null, new List<KeyValuePair<string, List<CardDef>>>(), steps.Count) { Threads = 2 };
+            try
+            {
+                var credit = trainer.Credits(steps, outcome, finalLead);
+                // The lessons trusted before this game are practised with it (this game counts toward them from now on).
+                var rehearse = brain.RehearseRate > 0
+                    ? brain.Memories.ToRehearse(opponent).Select(m => new PolicyTrainer.Rehearsal { Input = m.Key.Input, Action = m.Key.Action, LogP = m.Key.LogP, Credit = m.Value }).ToList()
+                    : new List<PolicyTrainer.Rehearsal>();
+                PolicyRound round = null;
+                double rate = brain.OwnGameRateNow;
+                if (rate > 0)
+                {
+                    List<PolicyTrainer.PlayedGame> window;
+                    lock (brain.RecentGames)
+                    {
+                        brain.RecentGames.Add(new PolicyTrainer.PlayedGame { Steps = steps, Outcome = outcome, FinalLead = finalLead });
+                        while (brain.RecentGames.Count > Math.Max(1, brain.OwnGameWindow)) brain.RecentGames.RemoveAt(0);
+                        window = new List<PolicyTrainer.PlayedGame>(brain.RecentGames);
+                    }
+                    round = trainer.LearnFromGames(window, rehearse, rate, brain.RehearseRate);
+                    if (round != null) brain.NoteOwnGameLearned(steps.Count);
+                }
+                brain.Memories.Remember(opponent, steps, credit);
+                return round;
+            }
+            finally
+            {
+                trainer.Dispose();
+            }
+        }
+
         // ------------------------------------------------------------------ Learned adjustments
 
         /// <summary>The classic scores plus the learned values, scaled to each kind of decision.</summary>
@@ -405,6 +482,34 @@ namespace PokemonTCG.AI
         }
 
         /// <summary>Your choices at this decision as the policy network sees them (one entry per card picked, then "done").</summary>
+        /// <summary>
+        /// v178: only the network's part of LearnFromPlayer (it copies your choices), for a game learned again on a network that
+        /// came from background training (LearningBrain.AdoptNetwork): the rest of what your game taught is still in the brain.
+        /// </summary>
+        public static void ImitateNetwork(LearningBrain brain, IList<RecordedDecision> decisions, double weight)
+        {
+            if (brain == null || decisions == null) return;
+            var memory = new PolicyMemory(-1);
+            var picks = new List<KeyValuePair<PolicyInput, int>>();
+            foreach (var d in decisions)
+            {
+                var r = d.Request;
+                if (r == null || d.Answer == null || r.Options.Count < 2 || r.View == null) continue;
+                if (r.Kind == DecisionKind.MulliganDraws || r.Kind == DecisionKind.ChooseNumber || r.Kind == DecisionKind.CallCoinFlip || r.Kind == DecisionKind.ChoosePrize) continue;
+                var yours = d.Answer.Where(i => i >= 0 && i < r.Options.Count).Distinct().ToList();
+                if (yours.Count == 0) continue;
+                try
+                {
+                    PolicyPicks(brain, r, yours, memory, picks);
+                }
+                catch (Exception)
+                {
+                    // a request the encoder can't read: skip it, as LearnFromPlayer does
+                }
+            }
+            brain.ImitatePolicy(picks, weight);
+        }
+
         private static void PolicyPicks(LearningBrain brain, DecisionRequest r, List<int> yours, PolicyMemory memory, List<KeyValuePair<PolicyInput, int>> into)
         {
             try
