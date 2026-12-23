@@ -103,6 +103,37 @@ A beginner (`--beginner 1`) starts at about 12% against the classic bot. Learnin
 like playing against you), it went 12, 18, 8, 14, 21, 23, 20%. That is a slow climb, but each measure is only 100 games,
 so any one number can be about 8 points off.
 
+## solve
+
+What the deck builder's **AI deck advice → Solve the format** does: works out which deck to bring in a format and what
+its list should be, by playing games. The field is the legal built-in decks (and any in `--deck-folder`; decks that
+are nearly the same list count once) plus decks the AI builds around strong Pokémon the field doesn't play. Every deck
+plays every other deck; from those results it works out the mix of decks players would settle on (a game-theory
+equilibrium) and judges each deck against half that field and half every deck alike. The strongest decks then play
+the same games with a careless pilot (a quarter of its moves at random): a deck that loses much more that way takes
+skill, one that keeps winning is easier to pilot. Last, the best lists try the deck advisor's swaps against the same
+games; a swap stays only if it wins clearly more of them and still comes out ahead on a fresh set of games.
+
+    dotnet run -c Release -- solve --format Standard --effort normal --pilot either
+
+| Option | Default | |
+|---|---|---|
+| `--format F` | Standard | Standard, Expanded or Unlimited |
+| `--effort E` | normal | quick (about 1,000 games), normal (about 4,000), thorough (about 12,000+) |
+| `--pilot P` | either | skill (a deck that rewards careful play), easy (one that wins even played simply), either |
+| `--neural 1` | off | the Neural AI plays the games (`--net FILE`, else the starting network); otherwise the classic bot |
+| `--games N`, `--new-decks N`, `--max-library N`, `--tune-rounds N` | by effort | override the effort's numbers |
+| `--threads N`, `--seed N` | cores − 1, 1 | |
+| `--out FILE` | `out/solved.txt` | the pick's decklist |
+
+No one cheats: the players get only what a player at the table sees (their hand, the board, discard piles, revealed
+cards), and the Neural AI's look at its attacks plays them out on a guess at the hidden cards.
+
+What it showed (v179, built-in decks, Standard): normal effort with the classic bot took 97 s for 4,350 games on 3
+threads and picked garchomp (76% against the field it expects, 52% played carelessly). Quick effort with the Neural
+AI took 61 s for 1,020 games. How strong a deck looks depends on how well the player plays it: a deck the bots
+misplay looks weaker than it is, so the two players can pick differently.
+
 ## Using what you trained in the sim
 
 The sim keeps the Neural AI's network next to the AI's file (the Save Folders screen

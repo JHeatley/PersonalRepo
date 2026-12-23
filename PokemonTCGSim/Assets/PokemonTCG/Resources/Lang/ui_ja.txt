@@ -1141,3 +1141,64 @@ Games against you while it ran, learned again on top: {0}.	学習中のあなた
 Couldn't carry over what it learned from your games meanwhile: {0}	その間のあなたとの試合で学んだことを引き継げませんでした: {0}
 Couldn't take in the background trainer's latest network: {0}	バックグラウンド学習の最新ネットワークを取り込めませんでした: {0}
 The AI's skill test didn't run: {0}	AIの実力テストが実行できませんでした: {0}
+Solve the format	環境を攻略
+Works out which {0} deck to bring and what its list should be, by playing games: your library's decks and decks the AI builds itself each play every other deck, the AI works out the field players would settle on, tests how much each top deck needs skill to play well, and tunes the best lists with swaps that the games back up. Nobody cheats: the players only see what a player at the table sees.	どの{0}デッキを使い、どんなリストにするべきかを対戦で見つけます。ライブラリのデッキとAIが自分で組んだデッキが総当たりで対戦し、プレイヤーが落ち着く環境を割り出し、上位デッキがどれだけ腕を問うかをテストし、対戦で裏付けられた入れ替えで最良のリストを調整します。ズルはしません。プレイヤーは対戦席から見えるものしか見ません。
+Effort	じっくり度
+Thorough	じっくり
+Deck to pilot	使うデッキ
+Either	どちらでも
+Takes skill to pilot	腕が問われる
+Easier to pilot	扱いやすい
+Games played by	対戦するのは
+Classic bot (faster)	クラシックボット（速い）
+Quick: about 1,000 games (under a minute with the classic bot).	クイック: 約1,000試合（クラシックボットで1分以内）。
+Normal: about 3,000 games (a minute or two with the classic bot, longer with the Neural AI).	普通: 約3,000試合（クラシックボットで1〜2分、ニューラルAIはもっと長く）。
+Thorough: about 12,000 games (several minutes with the classic bot, longer with the Neural AI).	じっくり: 約12,000試合（クラシックボットで数分、ニューラルAIはもっと長く）。
+Solve {0}	{0}を攻略
+Solve works with Standard, Expanded and Unlimited. Pick one of those as the deck's format first.	攻略はスタンダード、エクストラ、アンリミテッドで使えます。先にデッキのフォーマットをそのどれかにしてください。
+The Neural AI has no network yet; the classic bot will play the games.	ニューラルAIにはまだネットワークがありません。クラシックボットが対戦します。
+{0} game(s) hit an error and weren't counted: {1}	{0}試合でエラーが起き、数えませんでした: {1}
+{0}. {1}  (its pick)	{0}. {1}  （おすすめ）
+Show list	リストを見る
+Hide list	リストを隠す
+Tuned: {0}	調整: {0}
+vs {0}: {1} of {2} games	対{0}: {2}試合で{1}
+{0} against the field it expects ({1} against every deck alike)	予想される環境に対して{0}（全デッキ均等なら{1}）
+Worst matchup: {0} {1}	最も苦手な相手: {0} {1}
+Never got going in {0} of games; a mulligan in {1}	動けずに終わった試合: {0}、マリガン: {1}
+Played carelessly: {0} ({1})	雑にプレイすると: {0}（{1}）
+Share of the field it expects: {0} · {1}	予想される環境での使用率: {0} · {1}
+takes skill	腕が問われる
+easier to pilot	扱いやすい
+average	ふつう
+From your library	あなたのライブラリから
+Built by the AI around {0}	AIが{0}を中心に組んだデッキ
+Loaded {0} from the solver into the editor. Save it to keep it.	攻略の{0}をエディタに読み込みました。残すには保存してください。
+Solving the format	環境を攻略中
+{0} library deck(s) were left out as nearly the same list as one already in.	ライブラリの{0}デッキは、すでに入っているデッキとほぼ同じリストなので外しました。
+{0} more legal library deck(s) were left out at random to keep to {1} (a higher effort takes more).	{1}デッキに収めるため、使用可能なライブラリのデッキをさらに{0}個ランダムに外しました（じっくり度を上げると多く使います）。
+The field: {0} deck(s) from your library and {1} the AI built around Pokémon the library doesn't play.	環境: ライブラリから{0}デッキ、ライブラリにないポケモンを中心にAIが組んだ{1}デッキ。
+{0} more deck(s) the AI tried to build came out illegal and were left out.	AIが組もうとしたデッキのうち{0}個はルール違反になったので外しました。
+Its pick: {0} — {1} against the field it expects.	おすすめ: {0} — 予想される環境に対して{1}。
+Its pick that rewards skill: {0} — {1} against the field it expects.	腕が問われるおすすめ: {0} — 予想される環境に対して{1}。
+Its pick that's easier to pilot: {0} — {1} against the field it expects.	扱いやすいおすすめ: {0} — 予想される環境に対して{1}。
+The pilot test didn't finish, so the pick doesn't account for the pilot style.	プレイ難度のテストが終わらなかったので、おすすめはデッキの扱いやすさを考えていません。
+{0} games played by the classic bot, which only sees what a player at the table sees.	クラシックボットが{0}試合をプレイしました。対戦席から見えるものしか見ていません。
+{0} games played by the Neural AI, which only sees what a player at the table sees.	ニューラルAIが{0}試合をプレイしました。対戦席から見えるものしか見ていません。
+Each matchup is {0} games, so a single matchup can be off by 10–15 points; the averages over the field are steadier.	各対戦は{0}試合なので、1つの対戦の数字は10〜15ポイントずれることがあります。環境全体の平均はもっと安定しています。
+There are no legal {0} decks to solve with, and none could be built.	攻略に使える{0}のデッキがなく、組むこともできませんでした。
+Only one legal {0} deck could be found or built; the solver needs at least two to compare.	使える{0}のデッキが1つしか見つからず組めませんでした。比べるには2つ以上必要です。
+Stopped before it finished.	終わる前に止めました。
+The solver ran into a problem: {0}	攻略中に問題が起きました: {0}
+Gathering the field	環境を集めています
+Playing every deck against every other deck ({0} decks)	全デッキの総当たり戦（{0}デッキ）
+The field it expects: {0}.	予想される環境: {0}。
+The pilot test: the {0} strongest decks played carelessly	プレイ難度のテスト: 上位{0}デッキを雑にプレイ
+Tuning {0}: the list as it is	{0}を調整中: 今のリスト
+Tuning {0}: trying {1} ({2} of {3}, round {4})	{0}を調整中: {1}を試しています（{3}個中{2}個目、{4}回目）
+Tuning {0}: checking {1} on new games (the list as it was)	{0}を調整中: {1}を新しい試合で確認（元のリスト）
+Tuning {0}: checking {1} on new games (with the change)	{0}を調整中: {1}を新しい試合で確認（変更後）
+{0}: none of the {1} swaps tried won clearly more games; the list stays.	{0}: 試した{1}個の入れ替えはどれもはっきり勝ち越さなかったので、リストはそのままです。
+{0}: {1} didn't hold up on new games ({2} points); the list stays.	{0}: {1}は新しい試合では通用しなかった（{2}ポイント）ので、リストはそのままです。
+{0}: kept {1}.	{0}: {1}を採用しました。
+{0} (won {1} more of the same games, ± {2}, and held up on new games)	{0}（同じ試合で{1}多く勝ち、± {2}、新しい試合でも通用）

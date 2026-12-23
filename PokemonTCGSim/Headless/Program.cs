@@ -58,6 +58,7 @@ public static class Program
                 case "train": return Train(opts);
                 case "eval": return Eval(opts);
                 case "grow": return Grow(opts);
+                case "solve": return Solve(opts);
                 case "background": return Background(opts);
                 case "version":
                     // The app checks this before a background run (an older trainer may not read the AI's file as it is now).
@@ -382,6 +383,76 @@ public static class Program
     /// a little after each one the way the app does after a game against you (PolicyTrainer.LearnFromGame), and measures its
     /// win rate every --every games on the same held-out games (--measure). --rate 0: the same games without learning, to compare.
     /// </summary>
+    /// <summary>
+    /// The deck builder's Solve: the built-in decks legal in the format (and the ones in --deck-folder) plus decks the AI builds,
+    /// a round robin, the field it expects, a pilot test and list tuning. Prints the ranking and writes the pick's list.
+    /// </summary>
+    static int Solve(Dictionary<string, string> o)
+    {
+        var db = LoadCards();
+        var format = Formats.Parse(Get(o, "format", "Standard"));
+        var decks = LoadDecks(db, o);
+        var library = decks.Select(d => new AdvisorDeck(d.Key, d.Value)).ToList();
+        string effortText = Get(o, "effort", "normal");
+        int effort = effortText == "quick" ? 0 : effortText == "thorough" ? 2 : 1;
+        var settings = SolverSettings.ForEffort(effort);
+        settings.Pilot = Get(o, "pilot", "either") == "skill" ? PilotStyle.TakesSkill : Get(o, "pilot", "either") == "easy" ? PilotStyle.Easier : PilotStyle.Either;
+        settings.Threads = Int(o, "threads", Math.Max(1, Environment.ProcessorCount - 1));
+        settings.Seed = Int(o, "seed", 1);
+        if (o.ContainsKey("games")) settings.GamesPerMatchup = Int(o, "games", settings.GamesPerMatchup);
+        if (o.ContainsKey("new-decks")) settings.NewDecks = Int(o, "new-decks", settings.NewDecks);
+        if (o.ContainsKey("max-library")) settings.MaxLibraryDecks = Int(o, "max-library", settings.MaxLibraryDecks);
+        if (o.ContainsKey("tune-rounds")) settings.TuneRounds = Int(o, "tune-rounds", settings.TuneRounds);
+        var solver = new FormatSolver(db, format, library, null, StandardCards.CreateRegistry(), settings);
+        if (Get(o, "neural", "0") == "1")
+        {
+            var net = LoadNet(o, DefaultOut);
+            solver.AgentFactory = (seat, seed, deck) => new PolicyAgent(net, seed, seat, deck) { Greedy = true };
+            solver.PlayedBy = "the Neural AI";
+        }
+        var start = DateTime.UtcNow;
+        var watch = new Thread(() =>
+        {
+            int shown = 0;
+            while (true)
+            {
+                var st = solver.Status();
+                for (; shown < st.Log.Count; shown++) Console.WriteLine("  " + st.Log[shown] + "  [" + (int)(DateTime.UtcNow - start).TotalSeconds + "s]");
+                if (st.Finished) return;
+                Thread.Sleep(500);
+            }
+        }) { IsBackground = true };
+        solver.Start();
+        watch.Start();
+        watch.Join();
+        var result = solver.Status().Result;
+        if (result.Error != null)
+        {
+            Console.WriteLine(result.Error);
+            return 1;
+        }
+        Console.WriteLine();
+        foreach (var note in result.Notes) Console.WriteLine(note);
+        Console.WriteLine();
+        Console.WriteLine("rank  score  vs field  vs all  worst              bricks  mull  careless  skill");
+        int rank = 0;
+        foreach (var d in result.Ranked)
+        {
+            rank++;
+            Console.WriteLine(rank.ToString().PadLeft(4) + "  " + d.Score.ToString("0.000") + "  " + FormatSolver.Pct(d.Power).PadLeft(8) + "  " + FormatSolver.Pct(d.VsEveryone).PadLeft(6)
+                              + "  " + ((d.WorstOpponent ?? "-") + " " + FormatSolver.Pct(d.WorstWinRate)).PadRight(18).Substring(0, 18) + " " + FormatSolver.Pct(d.Bricks).PadLeft(6)
+                              + "  " + FormatSolver.Pct(d.Mulligans).PadLeft(4) + "  " + (d.SkillTested ? FormatSolver.Pct(d.CarelessRate) : "-").PadLeft(8) + "  " + d.SkillLabel
+                              + "   " + d.Name + " (" + d.Source + ", field " + FormatSolver.Pct(d.FieldShare) + ")");
+            foreach (var c in d.Changes) Console.WriteLine("        kept: " + c);
+        }
+        string outPath = Get(o, "out", Path.Combine(Root, "Headless", "out", "solved.txt"));
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath)));
+        File.WriteAllText(outPath, result.Pick.Text);
+        Console.WriteLine();
+        Console.WriteLine("The pick's list: " + outPath + "  (" + (int)(DateTime.UtcNow - start).TotalSeconds + "s, " + result.GamesPlayed + " games)");
+        return 0;
+    }
+
     static int Grow(Dictionary<string, string> o)
     {
         var db = LoadCards();
