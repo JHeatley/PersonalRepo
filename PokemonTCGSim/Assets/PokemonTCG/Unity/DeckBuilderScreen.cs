@@ -154,7 +154,7 @@ namespace PokemonTCG.Presentation
 
         private void ReloadImages()
         {
-            CardVisuals.ReloadImages();
+            CardVisuals.ReloadImages(true);
             ReportImages();
             SetStatus("Card images reloaded: " + imagesFound + " of " + pool.Count + " cards have an image, plus " + altImagesFound + " alternate arts.", false);
         }

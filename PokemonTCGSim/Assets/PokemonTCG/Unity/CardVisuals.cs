@@ -315,6 +315,7 @@ namespace PokemonTCG.Presentation
         public static void PumpLoads()
         {
             if (!relabeled.IsEmpty) FinishRelabeled();
+            if (!converted.IsEmpty) FinishConverted();
             if (loading.Count == 0 || Time.frameCount == pumpFrame) return;
             pumpFrame = Time.frameCount;
             List<PendingImage> done = null;
@@ -437,7 +438,7 @@ namespace PokemonTCG.Presentation
         }
 
         /// <summary>Forgets every loaded image and rescans the folder (use after adding or renaming image files).</summary>
-        public static void ReloadImages()
+        public static void ReloadImages(bool retryFailedConversions = false)
         {
             // Only card faces go; materials for the card back and the table slots stay in use.
             var faceTextures = new HashSet<Texture>(faces.Values.Where(t => t != null).Cast<Texture>());
@@ -459,6 +460,11 @@ namespace PokemonTCG.Presentation
             loading.Clear();
             indexWarming = null;
             index = null;
+            System.Threading.Interlocked.Increment(ref indexGeneration);
+            // v178.1: the deck builder's Reload images tries the images that failed to convert again (a codec may be installed now).
+            if (retryFailedConversions) ImageConverter.ForgetFailures(ConvertCacheFolder());
+            // v178.1: list the image files again off the main thread (after a Japanese download or a language change too).
+            WarmIndexInBackground();
         }
 
         /// <summary>Every card key that has an image file, with the file's path.</summary>
@@ -502,6 +508,7 @@ namespace PokemonTCG.Presentation
             letterKeys = lettered;
             indexWarming = null; // one being built read the old sets
             index = null;
+            System.Threading.Interlocked.Increment(ref indexGeneration);
         }
 
         /// <summary>Extra folder names (already normalized) -> set code.</summary>
@@ -993,6 +1000,21 @@ namespace PokemonTCG.Presentation
             /// <summary>v177: Japanese printings (in a set folder's "ja" folder): card key -> file, and the ones to convert.</summary>
             public readonly Dictionary<string, string> JaIndex = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             public readonly List<KeyValuePair<string, string>> ToConvertJa = new List<KeyValuePair<string, string>>();
+            /// <summary>v178.1: the images still to convert (made on a background thread once the index is in use).</summary>
+            public readonly List<PendingConversion> Pending = new List<PendingConversion>();
+            /// <summary>v178.1: the cards whose image is another printing's fallback (a converted image of their own replaces it).</summary>
+            public readonly HashSet<string> FallbackKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>v178.1: an AVIF, WebP or GIF image to convert to PNG: the card key, the original and the PNG to make.</summary>
+        private sealed class PendingConversion
+        {
+            public string Key;
+            public string Source;
+            public string Png;
+            public bool Japanese;
+            public bool Done;
+            public int Generation;
         }
 
         /// <summary>
@@ -1120,7 +1142,87 @@ namespace PokemonTCG.Presentation
             SkippedFiles.AddRange(built.Skipped);
             index = built.Index;
             jaIndex = built.JaIndex;
+            fallbackKeys = built.FallbackKeys;
+            ConvertInBackground(built.Pending, built.ConvertCache);
             return index;
+        }
+
+        /// <summary>v178.1: the cards whose image in the index is another printing's fallback.</summary>
+        private static HashSet<string> fallbackKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>v178.1: images converted in the background, waiting to be put in the index (PumpLoads, every frame).</summary>
+        private static readonly System.Collections.Concurrent.ConcurrentQueue<PendingConversion> converted = new System.Collections.Concurrent.ConcurrentQueue<PendingConversion>();
+        /// <summary>v178.1: goes up whenever the index is thrown away, so conversions started for an older one are ignored.</summary>
+        private static int indexGeneration;
+        /// <summary>How many images to convert per converter run: the first ones show up within seconds, not after the whole lot.</summary>
+        private const int ConvertBatch = 40;
+        private static readonly object convertGate = new object();
+
+        /// <summary>
+        /// v178.1: makes the PNG copies the index is still missing, a batch at a time on a background thread. They used to be
+        /// made while the index was built, and the first screen with a card image (the deck builder) waited for all of them,
+        /// which could stop the game for minutes after downloading Japanese images (many are GIFs). A file that can't be
+        /// converted is remembered and not tried again until it changes or Reload images is pressed.
+        /// </summary>
+        private static void ConvertInBackground(List<PendingConversion> pending, string cache)
+        {
+            if (pending == null || pending.Count == 0 || cache == null) return;
+            int generation = indexGeneration;
+            var work = pending.ToList();
+            Debug.Log("[PokemonTCG] Converting " + work.Count + " card image(s) to PNG in the background (AVIF, WebP or GIF). They appear as they're done.");
+            try
+            {
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    for (int start = 0; start < work.Count; start += ConvertBatch)
+                    lock (convertGate) // one converter at a time: a rebuilt index's run waits, then finds these PNGs made
+                    {
+                        if (generation != System.Threading.Volatile.Read(ref indexGeneration)) return; // the index was rebuilt meanwhile
+                        var batch = work.Skip(start).Take(ConvertBatch).ToList();
+                        var problems = new List<string>();
+                        List<KeyValuePair<string, string>> ready;
+                        try { ready = ImageConverter.ConvertAll(batch.Select(c => new KeyValuePair<string, string>(c.Source, c.Png)).ToList(), problems); }
+                        catch (Exception) { ready = new List<KeyValuePair<string, string>>(); }
+                        var made = new HashSet<string>(ready.Select(r => r.Key), StringComparer.OrdinalIgnoreCase);
+                        var failedNow = new List<string>();
+                        foreach (var c in batch)
+                        {
+                            c.Done = made.Contains(c.Source);
+                            if (!c.Done) failedNow.Add(c.Source);
+                            c.Generation = generation;
+                            converted.Enqueue(c);
+                        }
+                        ImageConverter.RememberFailures(cache, failedNow);
+                    }
+                });
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>v178.1: puts the images converted in the background in the index; cards showing a placeholder load them next frame.</summary>
+        private static void FinishConverted()
+        {
+            PendingConversion c;
+            int failed = 0;
+            while (converted.TryDequeue(out c))
+            {
+                if (c.Generation != indexGeneration || index == null) continue;
+                if (!c.Done)
+                {
+                    failed++;
+                    SkippedFiles.Add(Path.GetFileName(c.Source) + " (couldn't convert it to PNG: on Windows install Microsoft's free \"AV1 Video"
+                                     + " Extension\" for AVIF or \"WebP Image Extensions\" for WebP from the Microsoft Store, or install ffmpeg;"
+                                     + " or re-save it as PNG)");
+                    continue;
+                }
+                var into = c.Japanese ? jaIndex : index;
+                if (into.ContainsKey(c.Key) && (c.Japanese || !fallbackKeys.Contains(c.Key))) continue; // a PNG or JPG of its own wins
+                into[c.Key] = c.Png;
+                if (!c.Japanese) fallbackKeys.Remove(c.Key);
+                // A card drawn meanwhile got its placeholder (or its main printing's image): load it again.
+                faces.Remove(c.Key);
+                hasImage.Remove(c.Key);
+            }
+            if (failed > 0) Debug.LogWarning("[PokemonTCG] " + failed + " card image(s) couldn't be converted to PNG (see the deck builder's image report). They won't be tried again until they change or you press Reload images.");
         }
 
         /// <summary>
@@ -1148,42 +1250,48 @@ namespace PokemonTCG.Presentation
             }
             else AddImageFolder(b, folder);
             if (deviceFolder != null) AddImageFolder(b, deviceFolder);
-            // v153: AVIF and WebP images (PokéBeach's are AVIF) become PNG copies in the cache folder, made once.
-            if (b.ConvertCache != null && b.ToConvert.Count > 0)
+            // v153: AVIF, WebP and GIF images (PokéBeach's are AVIF) become PNG copies in the cache folder, made once.
+            // v178.1: this only uses the copies already made. Making new ones (which can take minutes for thousands of
+            // downloaded GIFs) happens afterwards on a background thread (ConvertInBackground), so no screen waits for it.
+            if (b.ConvertCache != null)
             {
-                var pairs = new List<KeyValuePair<string, string>>();
-                var keyOf = new Dictionary<string, string>();
-                foreach (var kv in b.ToConvert)
-                {
-                    if (b.Index.ContainsKey(kv.Key) || keyOf.ContainsKey(kv.Value)) continue;
-                    keyOf[kv.Value] = kv.Key;
-                    pairs.Add(new KeyValuePair<string, string>(kv.Value, ImageConverter.CachedPngPath(b.ConvertCache, kv.Value)));
-                }
-                foreach (var done in ImageConverter.ConvertAll(pairs, b.Skipped))
-                {
-                    string key = keyOf[done.Key];
-                    if (!b.Index.ContainsKey(key)) b.Index[key] = done.Value;
-                }
-            }
-            if (b.ConvertCache != null && b.ToConvertJa.Count > 0)
-            {
-                var pairs = new List<KeyValuePair<string, string>>();
-                var keyOf = new Dictionary<string, string>();
-                foreach (var kv in b.ToConvertJa)
-                {
-                    if (b.JaIndex.ContainsKey(kv.Key) || keyOf.ContainsKey(kv.Value)) continue;
-                    keyOf[kv.Value] = kv.Key;
-                    pairs.Add(new KeyValuePair<string, string>(kv.Value, ImageConverter.CachedPngPath(b.ConvertCache, kv.Value)));
-                }
-                foreach (var done in ImageConverter.ConvertAll(pairs, b.Skipped))
-                {
-                    string key = keyOf[done.Key];
-                    if (!b.JaIndex.ContainsKey(key)) b.JaIndex[key] = done.Value;
-                }
+                QueueConversions(b, b.ToConvert, b.Index, false);
+                QueueConversions(b, b.ToConvertJa, b.JaIndex, true);
             }
             foreach (var kv in b.Fallbacks)
-                if (!b.Index.ContainsKey(kv.Key)) b.Index[kv.Key] = kv.Value;
+                if (!b.Index.ContainsKey(kv.Key))
+                {
+                    b.Index[kv.Key] = kv.Value;
+                    b.FallbackKeys.Add(kv.Key);
+                }
             return b;
+        }
+
+        /// <summary>
+        /// v178.1: uses the PNG copies already made; the files still to convert go in b.Pending, except ones that failed to convert
+        /// before and haven't changed since (listed in Skipped instead: Reload images tries them again).
+        /// </summary>
+        private static void QueueConversions(ImageIndexBuild b, List<KeyValuePair<string, string>> toConvert, Dictionary<string, string> into, bool japanese)
+        {
+            if (toConvert.Count == 0) return;
+            var failed = ImageConverter.FailedBefore(b.ConvertCache);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in toConvert)
+            {
+                if (into.ContainsKey(kv.Key) || !seen.Add(kv.Value)) continue;
+                string png = ImageConverter.CachedPngPath(b.ConvertCache, kv.Value);
+                if (ImageConverter.Fresh(kv.Value, png))
+                {
+                    into[kv.Key] = png;
+                    continue;
+                }
+                if (failed.Contains(ImageConverter.FailureStamp(kv.Value)))
+                {
+                    b.Skipped.Add(Path.GetFileName(kv.Value) + " (couldn't be converted to PNG last time; press Reload images in the deck builder to try again)");
+                    continue;
+                }
+                b.Pending.Add(new PendingConversion { Key = kv.Key, Source = kv.Value, Png = png, Japanese = japanese });
+            }
         }
 
         private static void AddImageFolder(ImageIndexBuild b, string dir)

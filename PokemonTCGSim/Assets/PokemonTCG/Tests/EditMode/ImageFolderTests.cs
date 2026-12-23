@@ -6,6 +6,38 @@ namespace PokemonTCG.Tests
     /// <summary>v47: card image files named with just the card number take the set of the folder they're in.</summary>
     public class ImageFolderTests : ScenarioTestBase
     {
+        /// <summary>
+        /// v178.1: an image that couldn't be converted to PNG isn't tried again at the next start (that kept the first screen
+        /// with card images waiting), until the file changes or Reload images forgets the failures.
+        /// </summary>
+        [Test]
+        public void An_Image_That_Failed_To_Convert_Is_Not_Tried_Again_Until_It_Changes()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ptcg_failtest_" + System.Guid.NewGuid().ToString("N"));
+            string cache = System.IO.Path.Combine(dir, "cache");
+            string image = System.IO.Path.Combine(dir, "SV1_1.gif");
+            try
+            {
+                System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.WriteAllBytes(image, new byte[] { 1, 2, 3 });
+                Assert.AreEqual(0, ImageConverter.FailedBefore(cache).Count, "nothing failed yet (the cache folder doesn't exist)");
+                ImageConverter.RememberFailures(cache, new[] { image });
+                Assert.IsTrue(ImageConverter.FailedBefore(cache).Contains(ImageConverter.FailureStamp(image)));
+
+                System.IO.File.WriteAllBytes(image, new byte[] { 1, 2, 3, 4 }); // downloaded again
+                Assert.IsFalse(ImageConverter.FailedBefore(cache).Contains(ImageConverter.FailureStamp(image)), "a changed file is tried again");
+
+                ImageConverter.RememberFailures(cache, new[] { image });
+                ImageConverter.ForgetFailures(cache);
+                Assert.AreEqual(0, ImageConverter.FailedBefore(cache).Count, "Reload images forgets them");
+            }
+            finally
+            {
+                try { System.IO.Directory.Delete(dir, true); }
+                catch (System.Exception) { }
+            }
+        }
+
         [Test]
         public void A_Number_Only_File_Takes_The_Set_Of_Its_Folder()
         {
