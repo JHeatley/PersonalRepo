@@ -488,6 +488,27 @@ namespace PokemonTCG.AI
 
         public int CardRows { get { lock (cardLock) return cardRows.Count; } }
 
+        /// <summary>
+        /// v178: one key of each card row (RowOfKey gives the row back), to save inputs that outlive this network's numbering
+        /// (ExperienceMemory: rows are this network's own, and a network trained elsewhere numbers new cards differently).
+        /// </summary>
+        public Dictionary<int, string> RowKeys()
+        {
+            var keys = new Dictionary<int, string>();
+            lock (cardLock)
+                foreach (var kv in rowOfKey)
+                    if (!keys.ContainsKey(kv.Value) || string.CompareOrdinal(kv.Key, keys[kv.Value]) < 0) keys[kv.Value] = kv.Key;
+            return keys;
+        }
+
+        /// <summary>v178: the row of a card key (RowKeys), or -1 when this network has no row for it.</summary>
+        public int RowOfKey(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return -1;
+            int row;
+            lock (cardLock) return rowOfKey.TryGetValue(key, out row) ? row : -1;
+        }
+
         private int weightsRevision;
 
         /// <summary>

@@ -9,7 +9,7 @@ using UnityEngine;
 namespace PokemonTCG.Presentation
 {
     /// <summary>
-    /// The deck builder's "AI deck advice" dialog (v75), three ways:
+    /// The deck builder's "AI deck advice" dialog (v75), four ways (Solve the format, v179, is in DeckBuilderSolve):
     ///  - Improve this deck: up to 6 swaps for the deck in the editor, each with why the card goes in and why the other goes out;
     ///  - Build around a card: a whole deck around the card you pick (Load it into the editor, then save it);
     ///  - Counter a matchup: up to 5 swaps that help against a deck from your library.
@@ -22,7 +22,7 @@ namespace PokemonTCG.Presentation
         public LearningBrain Brain;
 
         private const int ImproveMode = 0, AroundMode = 1, CounterMode = 2;
-        private static readonly string[] AdviceModes = { "Improve this deck", "Build around a card", "Counter a matchup" };
+        private static readonly string[] AdviceModes = { "Improve this deck", "Build around a card", "Counter a matchup", "Solve the format" };
         private static readonly string[] TrialGameNames = { "10 games", "20 games", "50 games" };
         private static readonly int[] TrialGameCounts = { 10, 20, 50 };
         private const int MaxImproveChanges = 6, MaxCounterChanges = 5;
@@ -56,7 +56,7 @@ namespace PokemonTCG.Presentation
             get
             {
                 var t = trial;
-                return t != null && t.Status().Running;
+                return (t != null && t.Status().Running) || SolverRunning;
             }
         }
         private int trialGamesPick = 1;
@@ -70,6 +70,7 @@ namespace PokemonTCG.Presentation
         public void StopAdvisor()
         {
             if (trial != null) trial.Cancel();
+            StopSolver();
         }
 
         private void OpenAdvice()
@@ -113,6 +114,7 @@ namespace PokemonTCG.Presentation
             }
             busyShown = adviceBusy;
             trialStatus = trial == null ? null : trial.Status();
+            UpdateSolver();
         }
 
         private void RunAdvice()
@@ -334,11 +336,20 @@ namespace PokemonTCG.Presentation
             GUILayout.Space(6);
 
             adviceScroll = GUILayout.BeginScrollView(adviceScroll);
-            if (adviceMode == AroundMode) DrawAroundInputs(ui, actions);
-            else if (adviceMode == CounterMode) DrawCounterInputs(ui, actions);
-            else DrawImproveInputs(ui, actions);
-            GUILayout.Space(10);
-            DrawAdviceResult(ui, actions);
+            if (adviceMode == SolveMode)
+            {
+                DrawSolveInputs(ui, actions);
+                GUILayout.Space(10);
+                DrawSolveResult(ui, actions);
+            }
+            else
+            {
+                if (adviceMode == AroundMode) DrawAroundInputs(ui, actions);
+                else if (adviceMode == CounterMode) DrawCounterInputs(ui, actions);
+                else DrawImproveInputs(ui, actions);
+                GUILayout.Space(10);
+                DrawAdviceResult(ui, actions);
+            }
             GUILayout.EndScrollView();
             GUILayout.EndArea();
         }

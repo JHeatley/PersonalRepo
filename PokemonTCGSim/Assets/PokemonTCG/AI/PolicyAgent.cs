@@ -22,6 +22,13 @@ namespace PokemonTCG.AI
         /// to match; null for an ordinary decision (learned by PPO).
         /// </summary>
         public float[] Target;
+        /// <summary>
+        /// v178, real games only (PolicyAgent.Remember): what kind of move this was ("bench", "attack", "play"...), the card it
+        /// was about and the stage of the game (0 early, 1 middle, 2 late), for remembering lessons (ExperienceMemory). Null verb:
+        /// not a move worth a lesson.
+        /// </summary>
+        public string Verb, Card;
+        public int Phase;
     }
 
     /// <summary>
@@ -46,6 +53,12 @@ namespace PokemonTCG.AI
         /// <summary>Top-rated option every time (playing for real); otherwise sample from the policy (training).</summary>
         public bool Greedy = true;
         public bool Record;
+        /// <summary>
+        /// v178: keep the trajectory (as Record does) without playing any differently: a real game against you, which the network
+        /// then learns from a little (LearningAgent.LearnNetworkFromGame). Record changes how it plays (it explores, no look-ahead).
+        /// </summary>
+        public bool Remember;
+        private bool Keeps { get { return Record || Remember; } }
         public readonly List<PolicyStep> Trajectory = new List<PolicyStep>();
         /// <summary>While recording (training): the cards it had in hand at some point, and the cards it played (for deck building).</summary>
         public readonly HashSet<string> Drawn = new HashSet<string>(StringComparer.Ordinal);
@@ -137,7 +150,7 @@ namespace PokemonTCG.AI
             if (r == null || r.Options.Count == 0 || r.MaxChoices <= 0) return picked;
             if (Memory.Seat < 0) Memory.Seat = r.Player;
             Memory.See(r.View);
-            if (Record && r.View != null && r.View.Me != null)
+            if (Keeps && r.View != null && r.View.Me != null)
                 foreach (var c in r.View.Me.Hand)
                     if (c != null && c.Def != null) Drawn.Add(c.Def.Name);
             bool single = !(r.MaxChoices > 1 || r.MinChoices == 0);
@@ -195,7 +208,7 @@ namespace PokemonTCG.AI
                 }
             }
             int mistakes = r.Kind == DecisionKind.MainAction ? SequencingMistakes(r, choices, a) : 0;
-            if (Record)
+            if (Keeps)
             {
                 if (r.Kind == DecisionKind.MainAction && !choices[a].Done)
                 {
@@ -215,8 +228,46 @@ namespace PokemonTCG.AI
                     Explored = target == null && a != top,
                     Target = target
                 });
+                if (Remember) Describe(r, choices[a], Trajectory[Trajectory.Count - 1]);
             }
             return a;
+        }
+
+        /// <summary>v178: what kind of move a choice was, for ExperienceMemory (PolicyStep.Verb).</summary>
+        private static void Describe(DecisionRequest r, PolicyEncoder.Choice c, PolicyStep step)
+        {
+            int turn = r.View != null ? r.View.TurnNumber : 0;
+            step.Phase = turn <= 4 ? 0 : turn <= 10 ? 1 : 2;
+            if (c.Done)
+            {
+                if (r.Kind == DecisionKind.MainAction) step.Verb = "end";
+                return;
+            }
+            var o = r.Options[c.Option];
+            step.Card = o.Card != null ? o.Card.Name : null;
+            switch (r.Kind)
+            {
+                case DecisionKind.MainAction:
+                    switch (o.Action)
+                    {
+                        case ActionType.BenchBasic: step.Verb = "bench"; break;
+                        case ActionType.Evolve: step.Verb = "evolve"; break;
+                        case ActionType.AttachEnergy: step.Verb = "attach"; break;
+                        case ActionType.PlayTrainer: step.Verb = "play"; break;
+                        case ActionType.UseAbility: case ActionType.UseHandAbility: step.Verb = "ability"; break;
+                        case ActionType.Retreat: step.Verb = "retreat"; step.Card = null; break;
+                        case ActionType.Attack: step.Verb = "attack"; break;
+                        case ActionType.EndTurn: step.Verb = "end"; step.Card = null; break;
+                        default: step.Verb = null; break;
+                    }
+                    break;
+                case DecisionKind.SetupActive: step.Verb = "start"; break;
+                case DecisionKind.PromoteActive: step.Verb = "promote"; break;
+                case DecisionKind.ChooseCards: step.Verb = o.Card != null ? "take" : null; break;
+                case DecisionKind.ChoosePokemon: step.Verb = o.Card != null ? "target" : null; break;
+                default: step.Verb = null; break;
+            }
+            if (step.Verb != null && step.Verb != "end" && step.Verb != "retreat" && step.Card == null) step.Verb = null;
         }
 
         /// <summary>What each attack on offer really does (PreviewAttacks), or null.</summary>

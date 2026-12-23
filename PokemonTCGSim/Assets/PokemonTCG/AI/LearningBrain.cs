@@ -241,6 +241,26 @@ namespace PokemonTCG.AI
         /// </summary>
         public static byte[] PolicyStart;
 
+        private static PolicyNet coach;
+        private static readonly object coachLock = new object();
+
+        /// <summary>
+        /// v178: the starting network (PolicyStart), loaded once, for judging your plays when the AI itself is a beginner; null
+        /// without one. Never trained.
+        /// </summary>
+        public static PolicyNet Coach()
+        {
+            lock (coachLock)
+            {
+                if (coach == null && PolicyStart != null)
+                {
+                    var net = new PolicyNet();
+                    if (net.FromBytes(PolicyStart)) coach = net;
+                }
+                return coach;
+            }
+        }
+
         public LearningBrain()
         {
             ResetPolicy();
@@ -268,6 +288,193 @@ namespace PokemonTCG.AI
         public double NeuralGreedyFactor = 0.3;
         /// <summary>Strength of the network's step toward a play it studies (yours, or one in a game log).</summary>
         public double NeuralImitationRate = 0.5;
+
+        /// <summary>
+        /// v178: how much the network learns from each real game it plays against you (its own play, scored by how the game went),
+        /// as a share of the training rate for one step (0.5: about a 40th of what a round of 128 training games teaches). 0 turns it off.
+        /// </summary>
+        public double OwnGameRate = 0.1;
+        /// <summary>v178: recent real games each step learns from together (the newest included), so one game can't swing it.</summary>
+        public int OwnGameWindow = 1;
+        /// <summary>
+        /// v178: how much remembered lessons (ExperienceMemory) count in the step after each game, against its own decisions in it
+        /// (a remembered move's credit is scaled by this). 0 turns rehearsing off.
+        /// </summary>
+        public double RehearseRate = 0.25;
+        /// <summary>v178: lessons from its real games (saved next to the brain: MemoryPath).</summary>
+        public readonly ExperienceMemory Memories = new ExperienceMemory();
+        /// <summary>v178: the last few real games, kept (not saved) for OwnGameWindow.</summary>
+        public readonly List<PolicyTrainer.PlayedGame> RecentGames = new List<PolicyTrainer.PlayedGame>();
+        /// <summary>
+        /// v178: started as a beginner (StartBeginner): a fresh network that knows only the rules. It learns faster from each real
+        /// game while it's new (OwnGameRateNow), the way a beginner picks up the most from their first games.
+        /// </summary>
+        public bool Beginner;
+
+        /// <summary>The own-game learning rate now: a beginner's starts at 10 times OwnGameRate and settles to it over a few hundred games.</summary>
+        public double OwnGameRateNow
+        {
+            get { return Beginner ? OwnGameRate * (1 + 9 * Math.Exp(-OwnGamesLearned / 150.0)) : OwnGameRate; }
+        }
+
+        /// <summary>One point of the skill history: after a real game (its result) or a background-training checkpoint.</summary>
+        public sealed class SkillPoint
+        {
+            public DateTime When;
+            /// <summary>Real games learned from, and games trained, at the time.</summary>
+            public int RealGames, TrainingGames;
+            /// <summary>"game" (a game against you: Result 1 won, 0 draw, -1 lost) or "training" (background training).</summary>
+            public string Source;
+            public int Result;
+            /// <summary>Win rate against the classic bot in a short test (BenchmarkGames games), or -1 when none was played.</summary>
+            public double Benchmark = -1;
+            public int BenchmarkGames;
+            /// <summary>The decks of the test ("Dragapult vs Garchomp"), or "".</summary>
+            public string Decks = "";
+        }
+
+        private readonly List<SkillPoint> skill = new List<SkillPoint>();
+
+        /// <summary>The skill history, oldest first (at most 500 points).</summary>
+        public List<SkillPoint> SkillHistory()
+        {
+            lock (sync) return new List<SkillPoint>(skill);
+        }
+
+        public void AddSkillPoint(SkillPoint p)
+        {
+            if (p == null) return;
+            lock (sync)
+            {
+                skill.Add(p);
+                if (skill.Count > 500) skill.RemoveAt(0);
+            }
+        }
+
+        /// <summary>
+        /// v178: a new AI that knows only the rules: everything learned is erased (as Reset does) and the network starts from
+        /// random weights instead of the starting network, so it plays badly at first and improves game by game (from its own
+        /// games, yours, its lessons and any training), with its skill history from the start.
+        /// </summary>
+        public void StartBeginner()
+        {
+            Reset();
+            Policy.Reset();
+            Policy.Origin = "beginner";
+            lock (sync) Beginner = true;
+        }
+
+        /// <summary>
+        /// v178: a real game played while background training owns the AI's files (they're the trainer's until it's done): kept so
+        /// what the game taught can be put back on top of the trainer's network (AdoptNetwork, CarryOver).
+        /// </summary>
+        public sealed class PendingGame
+        {
+            public PolicyTrainer.PlayedGame Game;
+            /// <summary>Your decisions in it (for learning from your play again), the decks, and how much your play counted.</summary>
+            public IList<RecordedDecision> Decisions;
+            public string YourDeck, TheirDeck;
+            public double Weight;
+        }
+
+        /// <summary>v178: the games against you since background training started (PendingGame).</summary>
+        public readonly List<PendingGame> PendingGames = new List<PendingGame>();
+
+        /// <summary>
+        /// v178, smooth background training: takes in the network the background trainer saved (one more round of its training),
+        /// then learns again, on top of it, what your games since it started taught (its own play and yours), so they aren't lost.
+        /// The lessons are renumbered for the new network. False (nothing changed) when the bytes aren't a network.
+        /// </summary>
+        public bool AdoptNetwork(byte[] bytes)
+        {
+            var probe = new PolicyNet();
+            if (bytes == null || !probe.FromBytes(bytes)) return false;
+            var fromKeys = Policy.RowKeys();
+            var memories = Memories.ToBytes(Policy);
+            if (!Policy.FromBytes(bytes)) return false;
+            Memories.FromBytes(memories, Policy);
+            List<PendingGame> pending;
+            lock (PendingGames) pending = new List<PendingGame>(PendingGames);
+            foreach (var g in pending) Relearn(g, fromKeys, false);
+            return true;
+        }
+
+        /// <summary>
+        /// v178: the brain the background trainer saved has just been loaded (this one): what the app's brain (old) learned while it
+        /// ran is carried over: the lessons, the skill history and the counts of games against you, and your games in that time are
+        /// learned again on top of the trainer's network (its own play and yours).
+        /// </summary>
+        public void CarryOver(LearningBrain old)
+        {
+            if (old == null) return;
+            var fromKeys = old.Policy.RowKeys();
+            Memories.FromBytes(old.Memories.ToBytes(old.Policy), Policy);
+            lock (sync)
+            {
+                lock (old.sync)
+                {
+                    skill.Clear();
+                    skill.AddRange(old.skill);
+                    Beginner = old.Beginner;
+                    GamesVsYou = Math.Max(GamesVsYou, old.GamesVsYou);
+                    YourDecisionsStudied = Math.Max(YourDecisionsStudied, old.YourDecisionsStudied);
+                    FeedbackGiven = Math.Max(FeedbackGiven, old.FeedbackGiven);
+                    OwnGamesLearned = Math.Max(OwnGamesLearned, old.OwnGamesLearned);
+                    OwnDecisionsLearned = Math.Max(OwnDecisionsLearned, old.OwnDecisionsLearned);
+                }
+            }
+            List<PendingGame> pending;
+            lock (old.PendingGames)
+            {
+                pending = new List<PendingGame>(old.PendingGames);
+                old.PendingGames.Clear();
+            }
+            foreach (var g in pending) Relearn(g, fromKeys, true);
+        }
+
+        /// <summary>Learns a kept game again on this network: its own play (renumbered from fromKeys), and yours (all of it, or the network's part).</summary>
+        private void Relearn(PendingGame g, Dictionary<int, string> fromKeys, bool everything)
+        {
+            if (g.Game != null && g.Game.Steps != null && g.Game.Steps.Count >= 2)
+            {
+                var steps = new List<PolicyStep>(g.Game.Steps.Count);
+                foreach (var st in g.Game.Steps)
+                {
+                    bool ok;
+                    steps.Add(new PolicyStep
+                    {
+                        Input = ExperienceMemory.Remap(st.Input, fromKeys, Policy, out ok), Action = st.Action, LogP = st.LogP, Value = st.Value,
+                        PrizeLead = st.PrizeLead, Mistakes = st.Mistakes, Verb = st.Verb, Card = st.Card, Phase = st.Phase
+                    });
+                }
+                g.Game.Steps = steps; // in this network's numbering from now on
+                var trainer = new PolicyTrainer(Policy, null, new List<KeyValuePair<string, List<CardDef>>>(), steps.Count) { Threads = 2 };
+                try
+                {
+                    trainer.LearnFromGames(new[] { g.Game }, OwnGameRateNow);
+                }
+                finally
+                {
+                    trainer.Dispose();
+                }
+            }
+            if (g.Decisions == null) return;
+            if (everything) LearningAgent.LearnFromPlayer(this, g.Decisions, g.YourDeck, g.TheirDeck, g.Weight);
+            else LearningAgent.ImitateNetwork(this, g.Decisions, g.Weight);
+        }
+
+        /// <summary>v178: real games the network learned from its own play in, and the decisions in them (saved with the brain).</summary>
+        public int OwnGamesLearned;
+        public long OwnDecisionsLearned;
+
+        public void NoteOwnGameLearned(int decisions)
+        {
+            lock (sync)
+            {
+                OwnGamesLearned++;
+                OwnDecisionsLearned += Math.Max(0, decisions);
+            }
+        }
 
         public int GamesTrained;
         public int GamesVsYou;
@@ -967,7 +1174,13 @@ namespace PokemonTCG.AI
                 FeedbackGiven = 0;
                 LogsStudied = 0;
                 LogDecisionsStudied = 0;
+                OwnGamesLearned = 0;
+                OwnDecisionsLearned = 0;
+                RecentGames.Clear();
+                Beginner = false;
+                skill.Clear();
             }
+            Memories.Clear();
             Net.Reset();
             ResetPolicy();
         }
@@ -1023,7 +1236,15 @@ namespace PokemonTCG.AI
             {
                 sb.Append(Header).Append('\n');
                 sb.Append("c\t").Append(GamesTrained).Append('\t').Append(GamesVsYou).Append('\t').Append(YourDecisionsStudied).Append('\t').Append(FeedbackGiven)
-                  .Append('\t').Append(LogsStudied).Append('\t').Append(LogDecisionsStudied).Append('\n');
+                  .Append('\t').Append(LogsStudied).Append('\t').Append(LogDecisionsStudied)
+                  .Append('\t').Append(OwnGamesLearned).Append('\t').Append(OwnDecisionsLearned.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                if (Beginner) sb.Append("b\t1\n");
+                foreach (var k in skill)
+                {
+                    sb.Append("sk\t").Append(k.When.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture)).Append('\t').Append(k.RealGames).Append('\t')
+                      .Append(k.TrainingGames).Append('\t').Append(Clean(k.Source)).Append('\t').Append(k.Result).Append('\t').Append(D(k.Benchmark)).Append('\t')
+                      .Append(k.BenchmarkGames).Append('\t').Append(Clean(k.Decks)).Append('\n');
+                }
                 foreach (var m in matchups.Values)
                 {
                     sb.Append("m\t").Append(m.Games).Append('\t').Append(m.Wins).Append('\t').Append(m.Losses).Append('\t')
@@ -1112,6 +1333,10 @@ namespace PokemonTCG.AI
                 League.BeginLoad(); // its lines bring the members back, with the networks it remembers (Undo) or from their files (Load)
                 GamesTrained = GamesVsYou = YourDecisionsStudied = FeedbackGiven = 0;
                 LogsStudied = LogDecisionsStudied = 0;
+                OwnGamesLearned = 0;
+                OwnDecisionsLearned = 0;
+                Beginner = false;
+                skill.Clear();
                 Net.Reset();
                 if (string.IsNullOrEmpty(text)) return;
                 foreach (var raw in text.Split('\n'))
@@ -1123,6 +1348,21 @@ namespace PokemonTCG.AI
                     {
                         switch (p[0])
                         {
+                            case "b":
+                                Beginner = p.Length >= 2 && p[1] == "1";
+                                break;
+                            case "sk":
+                                if (p.Length >= 9)
+                                {
+                                    long ticks;
+                                    skill.Add(new SkillPoint
+                                    {
+                                        When = long.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out ticks) ? new DateTime(ticks, DateTimeKind.Utc).ToLocalTime() : DateTime.Now,
+                                        RealGames = I(p[2]), TrainingGames = I(p[3]), Source = p[4], Result = I(p[5]), Benchmark = Dp(p[6]),
+                                        BenchmarkGames = I(p[7]), Decks = p[8]
+                                    });
+                                }
+                                break;
                             case "c":
                                 if (p.Length >= 5)
                                 {
@@ -1134,6 +1374,12 @@ namespace PokemonTCG.AI
                                     {
                                         LogsStudied = I(p[5]);
                                         LogDecisionsStudied = I(p[6]);
+                                    }
+                                    if (p.Length >= 9)
+                                    {
+                                        OwnGamesLearned = I(p[7]);
+                                        long own;
+                                        if (long.TryParse(p[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out own)) OwnDecisionsLearned = own;
                                     }
                                 }
                                 break;
@@ -1279,6 +1525,19 @@ namespace PokemonTCG.AI
                 var net = new PolicyNet();
                 if (net.FromBytes(File.ReadAllBytes(champion))) brain.Champion = net;
             }
+            string memories = MemoryPath(path);
+            SafeFile.Recover(memories);
+            if (memories != null && File.Exists(memories) && brain.PolicyLoadError == null)
+            {
+                try
+                {
+                    brain.Memories.FromBytes(File.ReadAllBytes(memories), brain.Policy);
+                }
+                catch (IOException)
+                {
+                    // Unreadable: it starts remembering afresh (the file is rewritten at the next save).
+                }
+            }
             string league = LeaguePath(path);
             brain.League.LoadNets(id =>
             {
@@ -1326,7 +1585,17 @@ namespace PokemonTCG.AI
                     SafeFile.WriteBytes(champion, champ.ToBytes());
                 }
                 SaveLeague();
+                // v178: what it remembers from its real games (none yet: no file).
+                string memories = MemoryPath(FilePath);
+                if (Memories.Count > 0 || Memories.Games > 0) SafeFile.WriteBytes(memories, Memories.ToBytes(Policy));
+                else if (File.Exists(memories)) File.Delete(memories);
             }
+        }
+
+        /// <summary>The file holding what the Neural AI remembers from its real games (ExperienceMemory) for the brain saved at path.</summary>
+        public static string MemoryPath(string path)
+        {
+            return string.IsNullOrEmpty(path) ? null : path + ".memories";
         }
 
         /// <summary>

@@ -576,6 +576,7 @@ namespace PokemonTCG.Presentation
             var view = regionalView;
             if (regional != null && view != null && !view.Finished)
                 return "Regional Sim: round " + view.Round + ", " + view.AiGames + " AI games played";
+            if (builder != null && builder.SolveRunning) return "Solving the format";
             if (builder != null && builder.TrialRunning) return "Trying the deck's changes";
             return "The AI is working";
         }
