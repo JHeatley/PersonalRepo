@@ -312,6 +312,49 @@ namespace PokemonTCG.Tests
             Assert.AreEqual(1, person.Seen.Count(r => r.Kind == DecisionKind.MainAction), "one use of the Ability");
         }
 
+        /// <summary>A bot that uses Solar Transfer whenever it's offered, moving the Energy back and forth (the loop it could get into).</summary>
+        private sealed class LoopingBot : IPlayerAgent
+        {
+            public int Uses;
+            public List<int> Decide(DecisionRequest r)
+            {
+                if (r.Kind == DecisionKind.MainAction)
+                {
+                    int use = r.Options.FindIndex(o => o.Label.StartsWith("Use Solar Transfer"));
+                    if (use >= 0)
+                    {
+                        Uses++;
+                        return new List<int> { use };
+                    }
+                    return new List<int> { r.Options.FindIndex(o => o.Action == ActionType.EndTurn) };
+                }
+                var picks = new List<int>();
+                for (int i = 0; i < r.MinChoices; i++) picks.Add(i);
+                return picks;
+            }
+        }
+
+        /// <summary>
+        /// v178.2: a bot uses the same Ability at most 8 times a turn (GameEngine.BotSameAbilityPerTurn). Moving Energy back and forth
+        /// with Solar Transfer used to go on until the engine's 300-action limit, which made training games far slower.
+        /// </summary>
+        [Test]
+        public void A_Bot_Uses_A_Repeatable_Ability_At_Most_8_Times_A_Turn()
+        {
+            var bot = new LoopingBot();
+            var e = ScenarioWith(bot, new ScriptedAgent());
+            var venusaur = e.ScenarioActive(0, C(MegaVenusaur));
+            var dreepy = e.ScenarioBench(0, C(Dreepy));
+            e.ScenarioAttach(dreepy, C(Grass));
+            e.ScenarioAttach(venusaur, C(Grass));
+            e.ScenarioSetTurn(0, 3);
+            for (int i = 0; i < 20 && e.State.CurrentPlayer == 0 && e.State.TurnNumber == 3; i++) Step(e);
+
+            Assert.AreEqual(8, bot.Uses, "8 uses, then the Ability isn't offered again this turn");
+            Assert.AreEqual(0, e.ActionLimitHits);
+            Assert.AreEqual(2, venusaur.Energy.Count + dreepy.Energy.Count, "no Energy lost on the way");
+        }
+
         [Test]
         public void A_Bot_Still_Moves_One_Energy_Per_Use()
         {

@@ -497,6 +497,13 @@ namespace PokemonTCG.Presentation
                 GUILayout.Label(Loc.T("Games " + done.ToString("N0") + " / " + games.ToString("N0") + (rate > 0 ? "  ·  " + rate.ToString("0.0") + " games/s" : "")
                                 + left + (BgInt("evalTotal") > 0 ? "  ·  measuring games " + BgInt("evalDone") + " / " + BgInt("evalTotal") : "")
                                 + "  ·  running " + FormatDuration(seconds)), Hint(ui));
+                // v178.2: what a game costs, so a slow run shows why (long games, many choices, a loop cut off at the action limit).
+                if (!string.IsNullOrEmpty(BgValue("turnsPerGame")))
+                {
+                    int limited = BgInt("actionLimitTurns");
+                    GUILayout.Label(Loc.T("A game takes " + BgValue("turnsPerGame") + " turns and " + BgValue("choicesPerGame") + " Neural AI choices on average.")
+                                    + (limited > 0 ? " " + Loc.T(limited + " turns were cut off at the 300-action limit (a loop).") : ""), limited > 0 ? ui.Error : Hint(ui));
+                }
                 double before = BgDouble("scoreBefore", -1);
                 if (before >= 0) GUILayout.Label(Loc.T("Before training it won " + Math.Round(before * 100) + "% against the classic bot."), Hint(ui));
                 if (!string.IsNullOrEmpty(BgValue("lastError"))) GUILayout.Label(Loc.T(BgValue("lastError")), ui.Error);

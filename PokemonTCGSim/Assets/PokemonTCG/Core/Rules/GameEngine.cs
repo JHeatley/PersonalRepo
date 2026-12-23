@@ -33,6 +33,19 @@ namespace PokemonTCG.Core
 
         public int MaxTurns = 400;
         public int MaxActionsPerTurn = 300;
+        /// <summary>
+        /// v178.2: a computer player (not a person on screen) uses the same Ability at most this many times in a turn. Abilities
+        /// usable "as often as you like" (Mega Venusaur ex's Solar Transfer moves Energy back and forth) let a bot loop until
+        /// MaxActionsPerTurn, hundreds of choices a turn, which made training games 40 times slower. 0: no limit.
+        /// </summary>
+        public int BotSameAbilityPerTurn = 8;
+        /// <summary>v178.2: turns this game that hit MaxActionsPerTurn (a sign of a loop; the background trainer reports it).</summary>
+        public int ActionLimitHits;
+        private readonly Dictionary<long, int> abilityUsesThisTurn = new Dictionary<long, int>();
+        private static long AbilityUseKey(int pokemonUid, int cardId, int index)
+        {
+            return ((long)pokemonUid << 32) ^ ((long)(cardId & 0xFFFFFF) << 8) ^ (uint)index;
+        }
         public int PrizeCount = 6;
         public int OpeningHandSize = 7;
         /// <summary>The format's rules (custom formats, v123): first-turn attacks and Supporters, the opening order, Tools and old Trainers.</summary>
@@ -438,6 +451,7 @@ namespace PokemonTCG.Core
                 actions++;
                 if (actions > MaxActionsPerTurn)
                 {
+                    ActionLimitHits++;
                     Emit(GameEventType.Info, State.CurrentPlayer, "Action limit reached; the turn ends.");
                     break;
                 }
@@ -539,6 +553,7 @@ namespace PokemonTCG.Core
                 State.CurrentPlayer = 1 - State.CurrentPlayer;
             }
             State.Effects.RemoveAll(e => e.ExpiresAfterTurn < State.TurnNumber);
+            abilityUsesThisTurn.Clear();
             endTurnRequested = false;
             turnEndsBeforeActions = false;
             ForgetLookedAt();

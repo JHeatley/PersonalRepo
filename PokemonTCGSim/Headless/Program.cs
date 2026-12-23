@@ -273,6 +273,18 @@ public static class Program
                 "running=" + (st != null && st.Running ? 1 : 0), "finished=" + (st != null && st.Finished ? 1 : 0),
                 "cancelled=" + (st != null && st.Cancelled ? 1 : 0), "lastError=" + Clean(st?.LastError ?? ""), "note=" + Clean(note ?? "")
             };
+            // v178.2: what a game costs (the Train screen shows it): turns and the Neural AI's choices a game, and turns cut off
+            // at the engine's action limit (a loop, like a repeatable Ability used over and over).
+            if (st != null && st.Blocks.Count > 0)
+            {
+                int played = st.Blocks.Sum(b => b.Played);
+                if (played > 0)
+                {
+                    lines.Add("turnsPerGame=" + (st.Blocks.Sum(b => (double)b.TotalTurns) / played).ToString("0.0", CultureInfo.InvariantCulture));
+                    lines.Add("choicesPerGame=" + (st.Blocks.Sum(b => (double)b.Decisions) / played).ToString("0", CultureInfo.InvariantCulture));
+                    lines.Add("actionLimitTurns=" + st.Blocks.Sum(b => b.ActionLimitHits));
+                }
+            }
             try
             {
                 File.WriteAllLines(progressPath + ".tmp", lines);
