@@ -336,7 +336,7 @@ namespace PokemonTCG.Tests
 
         /// <summary>
         /// v178.2: a bot uses the same Ability at most 8 times a turn (GameEngine.BotSameAbilityPerTurn). Moving Energy back and forth
-        /// with Solar Transfer used to go on until the engine's 300-action limit, which made training games far slower.
+        /// with Solar Transfer could go on until the engine's 300-action limit.
         /// </summary>
         [Test]
         public void A_Bot_Uses_A_Repeatable_Ability_At_Most_8_Times_A_Turn()

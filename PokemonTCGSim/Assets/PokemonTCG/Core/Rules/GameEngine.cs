@@ -36,7 +36,7 @@ namespace PokemonTCG.Core
         /// <summary>
         /// v178.2: a computer player (not a person on screen) uses the same Ability at most this many times in a turn. Abilities
         /// usable "as often as you like" (Mega Venusaur ex's Solar Transfer moves Energy back and forth) let a bot loop until
-        /// MaxActionsPerTurn, hundreds of choices a turn, which made training games 40 times slower. 0: no limit.
+        /// MaxActionsPerTurn, hundreds of choices a turn. 0: no limit.
         /// </summary>
         public int BotSameAbilityPerTurn = 8;
         /// <summary>v178.2: turns this game that hit MaxActionsPerTurn (a sign of a loop; the background trainer reports it).</summary>
