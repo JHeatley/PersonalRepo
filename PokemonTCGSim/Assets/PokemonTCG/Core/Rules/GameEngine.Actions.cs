@@ -118,6 +118,10 @@ namespace PokemonTCG.Core
                         if (def.IsPokemon && sourceCard != mon.Top && !def.Abilities[i].IsPokePowerOrBody && !mon.Def.IsBreak && TransformTarget(mon) == null && ShapeshiftCard(mon) == null) continue;
                         if (AbilityBlocked(mon, def.Abilities[i].Name)) continue;
                         if (def.Abilities[i].VstarPower && p.VstarUsed) continue; // 1 VSTAR Power per game (v49)
+                        // v178.2: a bot's repeatable Ability stops being offered after BotSameAbilityPerTurn uses this turn.
+                        int usedThisTurn;
+                        if (BotSameAbilityPerTurn > 0 && !IsInteractive(player)
+                            && abilityUsesThisTurn.TryGetValue(AbilityUseKey(mon.Uid, sourceCard.Id, i), out usedThisTurn) && usedThisTurn >= BotSameAbilityPerTurn) continue;
                         var ctx = new EffectContext(this, player, sourceCard, mon);
                         if (!script.CanUseAbility(ctx, i)) continue;
                         list.Add(new DecisionOption
@@ -414,6 +418,10 @@ namespace PokemonTCG.Core
                     var sourceCard = mon.Stack.FirstOrDefault(c => c.Id == opt.CardId) ?? mon.Tools.FirstOrDefault(c => c.Id == opt.CardId) ?? mon.Energy.FirstOrDefault(c => c.Id == opt.CardId)
                                      ?? (inheritedCard != null && inheritedCard.Id == opt.CardId ? inheritedCard : null) ?? mon.Top;
                     var ability = sourceCard.Def.Abilities[opt.Index];
+                    long useKey = AbilityUseKey(mon.Uid, sourceCard.Id, opt.Index);
+                    int usesSoFar;
+                    abilityUsesThisTurn.TryGetValue(useKey, out usesSoFar);
+                    abilityUsesThisTurn[useKey] = usesSoFar + 1;
                     string kind = ability.IsAbility ? "Ability" : ability.Kind;
                     Emit(GameEventType.UseAbility, player, OwnedName(mon) + " used its " + (ability.VstarPower ? "VSTAR Power " : "") + kind + " " + ability.Name + ".", mon.Top.Id, mon.Uid);
                     // A VSTAR Power Ability is used up as soon as it's used (v49).

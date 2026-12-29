@@ -19,6 +19,8 @@ namespace PokemonTCG.AI
         public int TotalTurns;
         public int Explored;
         public int Decisions;
+        /// <summary>v178.2: turns that hit the engine's action limit (a loop) in these games.</summary>
+        public int ActionLimitHits;
 
         public int Played { get { return WinsA + WinsB + Draws; } }
         public double AverageTurns { get { return Played == 0 ? 0 : (double)TotalTurns / Played; } }
@@ -551,6 +553,7 @@ namespace PokemonTCG.AI
                     }
                     if (game.Error == null) block.TotalTurns += game.Turns;
                     block.Decisions += game.Decisions;
+                    block.ActionLimitHits += game.ActionLimitHits;
                     block.Explored += game.Explored;
                     if (g + 1 == block.To)
                     {

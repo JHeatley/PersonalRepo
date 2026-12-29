@@ -57,6 +57,8 @@ namespace PokemonTCG.AI
         public string Error;
         /// <summary>The network's decisions in this game, and how many of them weren't its top-rated move.</summary>
         public int Decisions, Explored;
+        /// <summary>v178.2: turns that hit the engine's action limit (a loop).</summary>
+        public int ActionLimitHits;
         /// <summary>1 when the learner's deck won, -1 when it lost, 0 for a draw (or a failed game).</summary>
         public int Outcome;
         /// <summary>The network played both seats (and learned from both).</summary>
@@ -339,6 +341,7 @@ namespace PokemonTCG.AI
                 r.Games = 1;
                 r.Turns = result.Turns;
                 game.Turns = result.Turns;
+                game.ActionLimitHits = engine.ActionLimitHits;
                 game.WinnerDeck = result.Winner < 0 ? "" : result.Winner == seat ? mine.Key : theirs.Key;
                 game.Outcome = result.Winner < 0 ? 0 : result.Winner == seat ? 1 : -1;
                 if (result.Winner < 0) r.Draws = 1;
